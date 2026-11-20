@@ -1,0 +1,19 @@
+# gitignore
+sim/
+build/
+*.vcd
+*.vvp
+*.out
+*.o
+*.jou
+*.log
+*.str
+*.xpr.bak
+*.srcs/
+*.runs/
+*.cache/
+*.gen/
+*.sim/
+*.ip_user_files/
+*.hw/
+.DS_Store
