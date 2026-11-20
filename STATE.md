@@ -1,13 +1,13 @@
 # STATE.md
 
-- Updated: 2026-11-21 (phase0)
-- Phase: Phase 0 scaffolding → M0 bring-up
-- Last completed: Phase 0 scaffolding (spec read, iverilog built, docs + scripts + XDC written)
-- NEXT STEP: Implement M0 modules (clk_gen, tick_gen, input_conditioner, vga_sync, top static test) with tbs; run scripts/run_tests.sh; commit; tag flash-m0; send [FLASH].
+- Updated: 2026-11-21 (M0)
+- Phase: M1 base game
+- Last completed: M0 bring-up (clk_gen, tick_gen, input_conditioner, vga_sync, static top) — all 5 tbs PASS; tagged flash-m0.
+- NEXT STEP: Implement M1 datapath (board_reg, shape_rom, placement_check, line_clear, score_unit) with tbs, then game_ctrl+renderer+seg7; rewrite top to full game; run suite; commit; tag flash-m1.
 - In-progress: none
-- Failing tests: none (suite not created yet)
-- Blockers: none
-- Last flash-ready tag: (none yet)
+- Failing tests: none
+- Blockers: none (Vivado absent → synthesis/flash NOT VERIFIED)
+- Last flash-ready tag: flash-m0
 - Tools: shell zsh OK; git OK; iverilog/vvp built from source at $HOME/.local/iverilog/bin (iverilog 14.0 devel); vivado NOT on PATH; python3 OK; images viewable.
 - Env notes: brief folder is docs/for-agent-brief/ (hyphens). Clock pin E3, rst button C12 per official Digilent Nexys-A7-100T-Master.xdc.
 
@@ -19,7 +19,7 @@
 - docs/for-agent-brief/(dont_read)_vivado.pdf (reference only, not needed)
 
 ## Milestone status
-- M0 bring-up: [ ]
+- M0 bring-up: [x] (flash-m0)
 - M1 base game: [ ]
 - M2 grades/timers: [ ]
 - M3 freeze: [ ]

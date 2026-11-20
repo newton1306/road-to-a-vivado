@@ -2,13 +2,13 @@
 
 FLASH-FIRST order. Status: [ ] todo, [~] in progress/blocked, [x] done+PASS.
 
-## M0 bring-up (tag flash-m0)
-- [ ] top — rtl/top.v, tb/tb_top.v — deps: clk_gen, vga_sync, input_conditioner, tick_gen
-- [ ] clk_gen — rtl/clk_gen.v, tb/tb_clk_gen.v — deps: none (stand-in /4 divider; log [YOU])
-- [ ] tick_gen — rtl/tick_gen.v, tb/tb_tick_gen.v — deps: none
-- [ ] input_conditioner — rtl/input_conditioner.v, tb/tb_input_conditioner.v — deps: none
-- [ ] vga_sync — rtl/vga_sync.v, tb/tb_vga_sync.v — deps: none
-- [ ] constraints/nexys_a7.xdc + docs/CONTROLS.md consistent with top
+## M0 bring-up (tag flash-m0) — DONE
+- [x] top — rtl/top.v, tb/tb_top.v — deps: clk_gen, vga_sync, input_conditioner, tick_gen
+- [x] clk_gen — rtl/clk_gen.v, tb/tb_clk_gen.v — deps: none (stand-in /4 divider; log [YOU])
+- [x] tick_gen — rtl/tick_gen.v, tb/tb_tick_gen.v — deps: none
+- [x] input_conditioner — rtl/input_conditioner.v, tb/tb_input_conditioner.v — deps: none
+- [x] vga_sync — rtl/vga_sync.v, tb/tb_vga_sync.v — deps: none
+- [x] constraints/nexys_a7.xdc + docs/CONTROLS.md consistent with top
 
 ## M1 base game (tag flash-m1)
 - [ ] board_reg — rtl/board_reg.v, tb/tb_board_reg.v — deps: none
