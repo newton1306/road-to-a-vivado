@@ -3,16 +3,18 @@
 
 Outputs:
   - rtl/ui_text_rom.mem  (5 screens x 30 rows x 80 cols = 12000 hex bytes)
-  - rtl/sprite_rom.mem   (4-bit indexed pixel art sprites)
+  - rtl/sprite_rom.mem   (5-bit indexed pixel art sprites, 16384 entries)
   - rtl/font_rom.v       (crisp 6x11 bold pixel font in 8x16 cells)
   - sim/assets_preview.png (preview sheet when PIL is available)
 """
 
 import os
+from collections import deque
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RTL = os.path.join(ROOT, "rtl")
 SIM = os.path.join(ROOT, "sim")
+IMG_SRC = os.path.join(ROOT, "image_source")
 os.makedirs(SIM, exist_ok=True)
 
 # ---------------------------------------------------------------------------
@@ -826,6 +828,8 @@ def gen_ui_text_rom():
     put(0, 18, 60, "KEYBD: WASD/SPC/1")
     put(0, 19, 60, "SW15-11: DEMO F-A")
     put(0, 22, 2,  "J5:")
+    put(0, 28, 7,  "GOOSE")
+    put(0, 28, 68, "PPEEM")
 
     # Tray labels (centered under slots at cc=26, 40, 54)
     put(0, 28, 23, "SLOT 0")
@@ -914,6 +918,23 @@ PALETTE_12BIT = {
     13: (7, 14, 15),     # ice cyan
     14: (3, 10, 15),     # ice blue
     15: (3, 14, 8),      # emerald
+    # Extended palette (16..31) for goose, ppeem portrait, and wooden club
+    16: (15, 15, 13),    # goose cream white
+    17: (12, 11, 9),     # goose warm grey-beige
+    18: (14, 9, 3),      # goose beak/feet bright orange
+    19: (12, 7, 2),      # goose beak/feet dark orange
+    20: (6, 7, 9),       # ppeem suit blue-grey light
+    21: (4, 5, 7),       # ppeem suit blue-grey shade
+    22: (14, 10, 7),     # ppeem skin mid warm
+    23: (11, 7, 5),      # ppeem skin deep shadow
+    24: (9, 4, 3),       # ppeem lip / dark bronze shadow
+    25: (3, 2, 2),       # ppeem dark brown-black hair & shades
+    26: (10, 6, 3),      # wooden club light oak
+    27: (7, 4, 1),       # wooden club dark oak
+    28: (4, 2, 0),       # wooden club deep brown
+    29: (1, 8, 5),       # deep emerald accent
+    30: (8, 5, 3),       # warm brown bark/hair mid
+    31: (8, 9, 10),      # cool medium silver-grey
 }
 
 CHAR_TO_IDX = {
@@ -1114,41 +1135,191 @@ BLAST_24 = [
 ]
 
 
+# Sprite 6: Goose 32x32 (exact pixel-art from image_source/goose.jpg)
+def build_goose32():
+    from PIL import Image
+    path = os.path.join(IMG_SRC, "goose.jpg")
+    im = Image.open(path).convert("RGB")
+    grid = [[0 for _ in range(32)] for _ in range(32)]
+    # 23x23 source cells centered at col +5, row +5 inside 32x32
+    # Allowed goose palette indices: 1(dark), 16(cream), 17(beige), 18(orange), 19(dark orange)
+    cands = [1, 16, 17, 18, 19]
+    for gy in range(23):
+        for gx in range(23):
+            r, g, b = im.getpixel((int((gx + 0.5) * im.width / 23.0), int((gy + 0.5) * im.height / 23.0)))
+            # Strip teal/green background & ground shadow strip
+            if g > r + 25 and g > 90:
+                idx = 0
+            else:
+                best = 1
+                best_d = 10**9
+                for ci in cands:
+                    pr, pg, pb = PALETTE_12BIT[ci]
+                    d = (r - pr * 17) ** 2 + (g - pg * 17) ** 2 + (b - pb * 17) ** 2
+                    if d < best_d:
+                        best_d = d
+                        best = ci
+                idx = best
+            grid[gy + 5][gx + 5] = idx
+    return grid
+
+
+# Sprite 7: Cartoon Wooden Club 32x32 ("ไม้กระบอง" oriented top-left -> bottom-right grip)
+def build_club32():
+    # Use CHAR_TO_IDX extended chars: . transparent, K outline(1),
+    # A=26(light wood), B=27(mid wood), C=28(dark wood), L=7(silver band), S=3(slate)
+    grid = [[0 for _ in range(32)] for _ in range(32)]
+    import math
+    for y in range(32):
+        for x in range(32):
+            # Parameter t along diagonal axis from (7,7) to (26,26)
+            u = (x + y) / 2.0
+            d = abs(x - y) / math.sqrt(2.0)
+            if 4.0 <= u <= 27.5:
+                # Width swells at head (u=7..14) and tapers cleanly to handle (u=17..26), knob at u=26.5
+                if u < 6.0:
+                    w = 2.0 + (u - 4.0) * 2.2
+                elif u < 14.5:
+                    w = 6.2 - (u - 8.5) ** 2 * 0.08
+                elif u < 24.5:
+                    w = max(2.2, 4.8 - (u - 14.5) * 0.25)
+                else:
+                    w = 3.2 - (u - 25.5) * 0.6
+                if d <= w + 1.1:
+                    if d > w - 0.1 or u < 4.8 or u > 26.8:
+                        grid[y][x] = 1
+                    elif 14.5 <= u <= 16.5:
+                        # Iron collar band
+                        grid[y][x] = 7 if (y - x) < 1 else 3
+                    else:
+                        # Wood shading: top-right highlight (y < x) -> 26, mid -> 27, shadow -> 28
+                        if (x - y) >= 2:
+                            grid[y][x] = 26
+                        elif (y - x) >= 2:
+                            grid[y][x] = 28
+                        else:
+                            grid[y][x] = 27
+    # Add two chunky rivets/studs on the club head
+    for sy, sx in ((7, 10), (10, 7), (10, 13)):
+        grid[sy][sx] = 7
+        grid[sy + 1][sx + 1] = 3
+    return grid
+
+
+# Sprite 8: PPeem 64x64 pixel-art portrait from image_source/ppeem.jpg
+def build_ppeem64():
+    from PIL import Image, ImageEnhance
+    path = os.path.join(IMG_SRC, "ppeem.jpg")
+    im = Image.open(path).convert("RGB")
+    # Crop tightly around upper torso, hand & head (exclude excess sky above hair)
+    w0, h0 = im.size
+    crop_box = (0, int(h0 * 0.06), w0, int(h0 * 0.06) + w0)
+    if crop_box[3] > h0:
+        crop_box = (0, h0 - w0, w0, h0)
+    im_raw = im.crop(crop_box).resize((64, 64), Image.Resampling.LANCZOS)
+
+    # Identify light blue-grey sky background by BFS floodfill from top/side borders BEFORE enhancement
+    bg = [[False] * 64 for _ in range(64)]
+    q = deque()
+    for x in range(64):
+        q.append((x, 0))
+    for y in range(64):
+        q.append((0, y))
+        q.append((63, y))
+    while q:
+        cx, cy = q.popleft()
+        if cx < 0 or cx >= 64 or cy < 0 or cy >= 64 or bg[cy][cx]:
+            continue
+        r, g, b = im_raw.getpixel((cx, cy))
+        # Background sky/wall is bright cool-neutral (~200, 217, 231): b >= r, min > 140
+        if min(r, g, b) > 140 and (max(r, g, b) - min(r, g, b)) < 55 and b >= r - 2:
+            bg[cy][cx] = True
+            for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                q.append((nx, ny))
+
+    im = ImageEnhance.Contrast(im_raw).enhance(1.18)
+    im = ImageEnhance.Color(im).enhance(1.15)
+
+    # Allowed rich portrait palette indices
+    cands = [1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23, 24, 25, 30, 31]
+    grid = [[0] * 64 for _ in range(64)]
+    for y in range(64):
+        for x in range(64):
+            if bg[y][x]:
+                grid[y][x] = 0
+                continue
+            r, g, b = im.getpixel((x, y))
+            best = 1
+            best_d = 10**9
+            for ci in cands:
+                pr, pg, pb = PALETTE_12BIT[ci]
+                # Weight luminance slightly stronger for crisp facial features
+                dr = (r - pr * 17)
+                dg = (g - pg * 17)
+                db = (b - pb * 17)
+                d = dr * dr * 3 + dg * dg * 4 + db * db * 2
+                if d < best_d:
+                    best_d = d
+                    best = ci
+            grid[y][x] = best
+
+    # Clean 1px dark charcoal outline around silhouette against background for crisp VGA contrast
+    raw = [row[:] for row in grid]
+    for y in range(64):
+        for x in range(64):
+            if raw[y][x] == 0:
+                touch = False
+                for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                    if 0 <= nx < 64 and 0 <= ny < 64 and raw[ny][nx] != 0:
+                        touch = True
+                        break
+                if touch:
+                    grid[y][x] = 1
+    return grid
+
+
 def gen_sprite_rom():
-    sprites = [
-        ("prof32", 32, 32, make_grid(32, 32, PROF_32)),   # base 0x0000 (1024)
-        ("prof24", 24, 24, make_grid(24, 24, PROF_24)),   # base 0x0400 (576)
-        ("bomb24", 24, 24, make_grid(24, 24, BOMB_24)),   # base 0x0640 (576)
-        ("trophy24", 24, 24, make_grid(24, 24, TROPHY_24)), # base 0x0880 (576)
-        ("ice16", 16, 16, make_grid(16, 16, ICE_16)),     # base 0x0AC0 (256)
-        ("blast24", 24, 24, make_grid(24, 24, BLAST_24)), # base 0x0BC0 (576)
+    goose32 = build_goose32()
+    club32  = build_club32()
+    ppeem64 = build_ppeem64()
+    entries = [
+        ("prof32",   0x0000, 32, 32, make_grid(32, 32, PROF_32)),   # 0x0000..0x03FF
+        ("prof24",   0x0400, 24, 24, make_grid(24, 24, PROF_24)),   # 0x0400..0x063F
+        ("bomb24",   0x0640, 24, 24, make_grid(24, 24, BOMB_24)),   # 0x0640..0x087F
+        ("trophy24", 0x0880, 24, 24, make_grid(24, 24, TROPHY_24)), # 0x0880..0x0AAF
+        ("ice16",    0x0AC0, 16, 16, make_grid(16, 16, ICE_16)),    # 0x0AC0..0x0BBF
+        ("blast24",  0x0BC0, 24, 24, make_grid(24, 24, BLAST_24)),  # 0x0BC0..0x0DFF
+        ("goose32",  0x1000, 32, 32, goose32),                      # 0x1000..0x13FF
+        ("club32",   0x1400, 32, 32, club32),                       # 0x1400..0x17FF
+        ("ppeem64",  0x2000, 64, 64, ppeem64),                      # 0x2000..0x2FFF
     ]
-    data = []
+    data = [0] * 16384
     offsets = {}
-    for name, w, h, grid in sprites:
-        offsets[name] = (len(data), w, h)
+    for name, base, w, h, grid in entries:
+        offsets[name] = (hex(base), w, h)
+        addr = base
         for row in grid:
-            data.extend(row)
-    print("sprite offsets:", {k: (hex(v[0]), v[1], v[2]) for k, v in offsets.items()})
-    while len(data) < 4096:
-        data.append(0)
+            for val in row:
+                data[addr] = val
+                addr += 1
+    print("sprite offsets:", offsets)
     out = os.path.join(RTL, "sprite_rom.mem")
     with open(out, "w") as f:
         for v in data:
-            f.write("%X\n" % v)
+            f.write("%02X\n" % v)
     print("wrote", out, "entries=", len(data))
-    return sprites
+    return [(n, w, h, g) for (n, _, w, h, g) in entries]
 
 
 def gen_preview(sprites):
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image
     except ImportError:
         return
-    # Draw sprites zoomed 4x + palette swatches
-    img = Image.new("RGB", (720, 260), (24, 36, 77))
+    # Row 1: first 6 original sprites 4x; Row 2: goose32 4x, club32 4x, ppeem64 3x
+    img = Image.new("RGB", (820, 400), (24, 36, 77))
     x_off = 16
-    for name, w, h, grid in sprites:
+    for name, w, h, grid in sprites[:6]:
         for y in range(h):
             for x in range(w):
                 idx = grid[y][x]
@@ -1159,22 +1330,19 @@ def gen_preview(sprites):
                         for dx in range(4):
                             img.putpixel((x_off + x * 4 + dx, 16 + y * 4 + dy), col)
         x_off += w * 4 + 16
-    # Also draw font sheet 2x
-    y_off = 160
     x_off = 16
-    for ch in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-=?:()[]|>":
-        rows = GLYPHS_6X11[ch]
-        for y, row in enumerate(rows):
-            for x, c in enumerate(row):
-                if c == '#':
-                    for dy in range(2):
-                        for dx in range(2):
-                            if x_off + x * 2 + dx < 640:
-                                img.putpixel((x_off + x * 2 + dx, y_off + y * 2 + dy), (255, 255, 255))
-        x_off += 14
-        if x_off > 610:
-            x_off = 16
-            y_off += 28
+    for name, w, h, grid in sprites[6:]:
+        scale = 4 if w <= 32 else 3
+        for y in range(h):
+            for x in range(w):
+                idx = grid[y][x]
+                if idx != 0:
+                    r, g, b = PALETTE_12BIT[idx]
+                    col = (r * 17, g * 17, b * 17)
+                    for dy in range(scale):
+                        for dx in range(scale):
+                            img.putpixel((x_off + x * scale + dx, 176 + y * scale + dy), col)
+        x_off += w * scale + 24
     out = os.path.join(SIM, "assets_preview.png")
     img.save(out)
     print("wrote", out)

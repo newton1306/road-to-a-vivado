@@ -32,12 +32,17 @@ module tb_game_ctrl;
     wire [63:0] clear_mask_out;
     wire [13:0] score_load_val, score_add_amt, score_sub_amt;
     wire [3:0] tray0, tray1, tray2;
+    wire [63:0] fx_mask;
+    wire [4:0]  fx_phase;
+    wire [1:0]  cut_mode;
+    wire [2:0]  cut_old_grade, cut_new_grade;
+    wire [13:0] cut_old_score, cut_new_score;
     wire sfx_move, sfx_place, sfx_clear, sfx_defuse, sfx_explode;
     wire sfx_quiz_ok, sfx_quiz_bad, sfx_promote, sfx_win, sfx_gameover;
     reg fail = 0;
     integer guard;
 
-    game_ctrl dut(
+    game_ctrl #(.CLEAR_FX_CYCLES(32), .CUTSCENE_CYCLES(32)) dut(
         .clk(clk), .rst_n(rst_n), .tick(tick),
         .pulse_u(pu), .pulse_d(pd), .pulse_l(pl), .pulse_r(pr), .pulse_c(pc),
         .sel_sw(sel_sw), .ans_sw(ans_sw), .start_grade(start_grade), .demo_jump(demo_jump),
@@ -71,6 +76,9 @@ module tb_game_ctrl;
         .rot_load(rot_load), .rot_en(rot_en), .start_load(start_load),
         .tray0(tray0), .tray1(tray1), .tray2(tray2), .final_grade(final_grade),
         .check_col(check_col), .check_row(check_row), .check_slot(check_slot),
+        .fx_mask(fx_mask), .fx_phase(fx_phase), .cut_mode(cut_mode),
+        .cut_old_grade(cut_old_grade), .cut_new_grade(cut_new_grade),
+        .cut_old_score(cut_old_score), .cut_new_score(cut_new_score),
         .sfx_move(sfx_move), .sfx_place(sfx_place), .sfx_clear(sfx_clear),
         .sfx_defuse(sfx_defuse), .sfx_explode(sfx_explode),
         .sfx_quiz_ok(sfx_quiz_ok), .sfx_quiz_bad(sfx_quiz_bad),
@@ -106,11 +114,23 @@ module tb_game_ctrl;
         if (!place_en || !score_add_en || score_add_amt !== 14'd4 || !bomb_move_pulse) fail = 1;
         wait_state(5'd3);
         step;
-        if (!clear_en || !score_add_en || score_add_amt !== 14'd10) fail = 1;
+        if (!score_add_en || score_add_amt !== 14'd10 || state !== 5'd17) fail = 1;
+        guard = 0;
+        while (!clear_en && guard < 80) begin step; guard = guard + 1; end
+        if (!clear_en) fail = 1;
         wait_state(5'd8);
         guard = 0;
         while (!lvl_chk_en && guard < 20) begin step; guard = guard + 1; end
         if (!lvl_chk_en) fail = 1;
+
+        // Grade promotion triggers Goose Cutscene (S_CUTSCENE = 18, cut_mode = 1, +50 bonus)
+        wait_state(5'd1);
+        @(negedge clk); sel_sw = 2'd2; score = 14'd160; grade = 3'd0; step;
+        @(negedge clk); pc = 1; step; @(negedge clk); pc = 0;
+        wait_state(5'd18);
+        if (cut_mode !== 2'd1 || cut_old_grade !== 3'd0 || cut_new_grade !== 3'd1 || cut_new_score !== 14'd210) fail = 1;
+        wait_state(5'd1);
+        score = 14'd0; grade = 3'd0;
 
         // Mouse drag-and-drop: grab Slot 1, drag to (col=2, row=2), release to place
         wait_state(5'd1);

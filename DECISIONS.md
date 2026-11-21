@@ -104,3 +104,14 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
   - Added full PS/2 Set-2 Keyboard controls as fallback (`WASD` / Arrow keys = move, `1`/`2`/`3` or `Q`/`E`/`Tab` = tray slot, `Space`/`Enter` = place/confirm/submit, `Z/X/C/V` = toggle Quiz bits `SW3..SW0`).
   - Added visible VGA status (`USB J5: MOUSE OK!` / `KEYBD OK!` / `WAIT...` on START and `J5: ...` on PLAY) plus `LD16` diagnostics (`LED16_G` solid=Mouse / blink=Keyboard, `LED16_B` 50 ms flash on PS/2 RX byte).
   - Saved git branch/tag `backup-m9` at commit `e726e38` before applying these changes.
+
+## 2026-11-21 — Block Blast Clear/Predict FX, Goose/PPeem Cutscenes & Legend Accuracy (`flash-m11`)
+- **Anticipated Clear Glow (`top.v` `u_pred_lc` -> `renderer.v` `pred_clear_mask`):**
+  - Instantiated a second combinational `line_clear` on `occupied | (ghost_fits ? ghost_mask : 64'd0)` so any valid placement hovering over rows/columns that would clear immediately highlights those completing lines and the board frame in animated Block-Blast neon aurora (`5ff`/`fe4`/`f6e`/`6fb`) + white sparkles.
+- **Clear Flash & Dissolve (`game_ctrl` `S_CLEAR_FX = 5'd17`, `CLEAR_FX_CYCLES = 11_000_000` / 0.44 s):**
+  - Latches `fx_mask <= clear_mask`, adds points immediately, plays `fx_phase = 0..15` bright white/gold/cyan flash followed by `fx_phase = 16..31` inward square shrink (`15 -> 0`) with diagonal burst particles before pulsing `clear_en <= 1` (`bomb_ctrl` still sees `n_clear != 0` cleanly). Sim override `CLEAR_FX_CYCLES = 32` keeps all unit/integration TBs fast.
+- **Goose & PPeem Pixel-Art Cutscenes (`scripts/gen_assets.py`, `S_CUTSCENE = 5'd18`, `CUTSCENE_CYCLES = 55_000_000` / 2.2 s):**
+  - Expanded `sprite_rom.mem` to `16384 x 5b` BRAM (`3` RAMB36 blocks) holding `goose32` (exact `23x23` sprite from `image_source/goose.jpg`), `ppeem64` (`64x64` floodfilled-cutout pixel portrait from `image_source/ppeem.jpg`), and `club32` (`32x32` wooden club).
+  - Both mascots idle cleanly in bottom-left (`goose`) and bottom-right (`ppeem`) of `PLAY` without overlapping the tray or `J5:` label. Grade Promotion launches `cut_mode = 1` (`goose` flies to center with golden aura/energy beam + `+50` power bonus applied at mid-cutscene `fx_phase = 16`); Quiz Demotion launches `cut_mode = 2` (`ppeem` flies to center swinging `club32` down with impact starburst onto center score pill while resetting score to `floor_of(grade - 1)`).
+- **Legend Fix:**
+  - Updated right-side `LEGEND` `ICE CELL`, `GREEN GHOST`, and `RED GHOST` icons to match the real board visuals (frosted cyan overlay with `9ef` border & `cff` frost cracks; low-opacity checkerboard dithered ghost outlines `4f9/3a6` and `f45/a23` over navy wells).

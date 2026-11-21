@@ -26,6 +26,8 @@ module tb_top;
     defparam dut.u_in.DEBOUNCE_CYCLES = 4;
     defparam dut.u_tick.TICK_CYCLES = 10;
     defparam dut.u_seg.DIV = 8;
+    defparam dut.u_gc.CLEAR_FX_CYCLES = 32;
+    defparam dut.u_gc.CUTSCENE_CYCLES = 32;
 
     always #5 CLK100MHZ = ~CLK100MHZ;
     initial begin

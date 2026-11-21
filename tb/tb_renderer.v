@@ -23,6 +23,11 @@ module tb_renderer;
     reg [9:0] mx = 10'd316, my = 10'd196;
     reg m_act = 1'b0, dragging = 1'b0;
     reg [1:0] dslot = 2'd0, hid_mode = 2'd1;
+    reg [63:0] pred_clear_mask = 64'd0, fx_clear_mask = 64'd0;
+    reg [4:0] fx_phase = 5'd0;
+    reg [1:0] cut_mode = 2'd0;
+    reg [2:0] cut_old_grade = 3'd0, cut_new_grade = 3'd1;
+    reg [13:0] cut_old_score = 14'd160, cut_new_score = 14'd210;
     wire [3:0] vr, vg, vb;
     wire hs_out, vs_out;
     reg fail = 0;
@@ -41,6 +46,10 @@ module tb_renderer;
         .score(score), .grade(grade), .move_time(move_time), .ice_time(ice_time), .rot_time(rot_time),
         .qa(qa), .qb(qb), .qop(qop), .qans(qans), .quiz_time(quiz_time), .final_grade(final_grade),
         .mouse_x(mx), .mouse_y(my), .mouse_active(m_act), .hid_mode(hid_mode), .dragging(dragging), .drag_slot(dslot),
+        .pred_clear_mask(pred_clear_mask), .fx_clear_mask(fx_clear_mask),
+        .fx_phase(fx_phase), .cut_mode(cut_mode),
+        .cut_old_grade(cut_old_grade), .cut_new_grade(cut_new_grade),
+        .cut_old_score(cut_old_score), .cut_new_score(cut_new_score),
         .vga_r(vr), .vga_g(vg), .vga_b(vb), .hs_out(hs_out), .vs_out(vs_out)
     );
 
@@ -50,7 +59,7 @@ module tb_renderer;
     reg capturing = 0;
     reg [1:0] warmup = 0;
     reg [9:0] wr_x = 0, wr_y = 0;
-    reg [2:0] frame_idx = 0;
+    reg [3:0] frame_idx = 0;
 
     task sample_px;
         input [9:0] px, py;
@@ -97,14 +106,42 @@ module tb_renderer;
         sample_px(10'd300, 10'd180); // floating 32x32 tile (orange tc0=3'd4)
         if (vr !== 4'hf || vg !== 4'h7 || vb !== 4'h2) fail = 1;
 
+        // Check fixed translucent Legend borders (Ice 474,86; GreenGhost 474,178; RedGhost 474,226)
+        sample_px(10'd474, 10'd86);
+        if (vr !== 4'h9 || vg !== 4'he || vb !== 4'hf) fail = 1;
+        sample_px(10'd474, 10'd178);
+        if (vr !== 4'h4 || vg !== 4'hf || vb !== 4'h9) fail = 1;
+        sample_px(10'd474, 10'd226);
+        if (vr !== 4'hf || vg !== 4'h4 || vb !== 4'h5) fail = 1;
+
+        // Enable predicted clear glow on row 6 (cells 48..55) + show dissolve + cutscenes in +DUMP
+        pred_clear_mask = (64'hFF << (6*8));
+
         if ($test$plusargs("DUMP")) begin
-            for (frame_idx = 0; frame_idx < 5; frame_idx = frame_idx + 1) begin
+            for (frame_idx = 0; frame_idx < 8; frame_idx = frame_idx + 1) begin
                 case (frame_idx)
-                    0: begin screen = 5'd13; fd = $fopen("new_start.ppm", "w"); end
-                    1: begin screen = 5'd1;  fd = $fopen("new_play.ppm", "w"); end
-                    2: begin screen = 5'd6;  fd = $fopen("new_quiz.ppm", "w"); end
-                    3: begin screen = 5'd14; fd = $fopen("new_over.ppm", "w"); end
-                    4: begin screen = 5'd15; fd = $fopen("new_win.ppm", "w"); end
+                    0: begin cut_mode = 2'd0; screen = 5'd13; fd = $fopen("new_start.ppm", "w"); end
+                    1: begin cut_mode = 2'd0; screen = 5'd1;  fd = $fopen("new_play.ppm", "w"); end
+                    2: begin cut_mode = 2'd0; screen = 5'd6;  fd = $fopen("new_quiz.ppm", "w"); end
+                    3: begin cut_mode = 2'd0; screen = 5'd14; fd = $fopen("new_over.ppm", "w"); end
+                    4: begin cut_mode = 2'd0; screen = 5'd15; fd = $fopen("new_win.ppm", "w"); end
+                    5: begin
+                        dragging = 1'b0; m_act = 1'b0; pred_clear_mask = 64'd0;
+                        fx_clear_mask = (64'hFF << (7*8)); fx_phase = 5'd22;
+                        screen = 5'd17; fd = $fopen("new_clearfx.ppm", "w");
+                    end
+                    6: begin
+                        fx_clear_mask = 64'd0; fx_phase = 5'd20;
+                        cut_mode = 2'd1; cut_old_grade = 3'd0; cut_new_grade = 3'd1;
+                        cut_old_score = 14'd160; cut_new_score = 14'd210;
+                        screen = 5'd18; fd = $fopen("new_promote.ppm", "w");
+                    end
+                    7: begin
+                        fx_clear_mask = 64'd0; fx_phase = 5'd20;
+                        cut_mode = 2'd2; cut_old_grade = 3'd2; cut_new_grade = 3'd1;
+                        cut_old_score = 14'd450; cut_new_score = 14'd150;
+                        screen = 5'd18; fd = $fopen("new_demote.ppm", "w");
+                    end
                 endcase
                 $fwrite(fd, "P3\n640 480\n15\n");
                 @(negedge clk);

@@ -50,6 +50,14 @@ module renderer (
     input  wire [1:0] hid_mode,
     input  wire dragging,
     input  wire [1:0] drag_slot,
+    input  wire [63:0] pred_clear_mask,
+    input  wire [63:0] fx_clear_mask,
+    input  wire [4:0]  fx_phase,
+    input  wire [1:0]  cut_mode,
+    input  wire [2:0]  cut_old_grade,
+    input  wire [2:0]  cut_new_grade,
+    input  wire [13:0] cut_old_score,
+    input  wire [13:0] cut_new_score,
     output reg  [3:0] vga_r,
     output reg  [3:0] vga_g,
     output reg  [3:0] vga_b,
@@ -66,7 +74,7 @@ module renderer (
     // BRAM ROMs (Stage 0 -> Stage 1 synchronous read)
     // -----------------------------------------------------------------------
     (* rom_style = "block" *) reg [7:0] ui_text_rom [0:16383];
-    (* rom_style = "block" *) reg [3:0] sprite_rom  [0:4095];
+    (* rom_style = "block" *) reg [4:0] sprite_rom  [0:16383];
     initial begin
         $readmemh("ui_text_rom.mem", ui_text_rom);
         $readmemh("sprite_rom.mem", sprite_rom);
@@ -82,62 +90,112 @@ module renderer (
     wire [13:0] text_addr0 = scr_base0 + ({9'd0, cr0} << 6) + ({9'd0, cr0} << 4) + {7'd0, cc0};
 
     // Sprite address mux (Stage 0)
+    wire is_cut0 = (screen == 5'd18) && (cut_mode != 2'd0);
+    wire in_cut_card0 = is_cut0 && (x >= 10'd128 && x <= 10'd511 && y >= 10'd74 && y <= 10'd395);
+
     wire in_board0 = (x >= 10'd192 && x < 10'd448 && y >= 10'd64 && y < 10'd320);
     wire [2:0] bcol0 = x[9:5] - 3'd6;
     wire [2:0] brow0 = y[9:5] - 3'd2;
     wire [5:0] cell_id0 = {brow0, bcol0};
     wire [4:0] cx0 = x[4:0];
     wire [4:0] cy0 = y[4:0];
-    wire in_bbomb0 = (scr_grp_w == 3'd0) && in_board0 && bomb_active && (cell_id0 == bomb_pos) &&
+    wire in_bbomb0 = (scr_grp_w == 3'd0) && !in_cut_card0 && in_board0 && bomb_active && (cell_id0 == bomb_pos) &&
                      (cx0 >= 5'd4 && cx0 < 5'd28 && cy0 >= 5'd4 && cy0 < 5'd28);
 
     wire in_trophy_top0 = (scr_grp_w == 3'd0) && (x >= 10'd16 && x < 10'd40 && y >= 10'd14 && y < 10'd38);
     wire in_prof_top0   = (scr_grp_w == 3'd0) && (x >= 10'd546 && x < 10'd570 && y >= 10'd14 && y < 10'd38);
-    wire in_leg_ice0    = (scr_grp_w == 3'd0) && (x >= 10'd476 && x < 10'd492 && y >= 10'd88 && y < 10'd104);
-    wire in_leg_bomb0   = (scr_grp_w == 3'd0) && (x >= 10'd472 && x < 10'd496 && y >= 10'd128 && y < 10'd152);
+    wire in_leg_bomb0   = (scr_grp_w == 3'd0) && !in_cut_card0 && (x >= 10'd472 && x < 10'd496 && y >= 10'd128 && y < 10'd152);
     wire in_blast_quiz0 = (scr_grp_w == 3'd2) && (y >= 10'd94 && y < 10'd118) &&
                           ((x >= 10'd120 && x < 10'd144) || (x >= 10'd496 && x < 10'd520));
     wire in_prof_win0   = (scr_grp_w == 3'd4) && (x >= 10'd132 && x < 10'd196 && y >= 10'd196 && y < 10'd260);
     wire in_trophy_win0 = (scr_grp_w == 3'd4) && (x >= 10'd452 && x < 10'd500 && y >= 10'd204 && y < 10'd252);
 
-    reg [11:0] spr_addr0;
+    // Idle corner mascots on PLAY (bottom-left Goose 64x64, bottom-right PPeem 64x64)
+    wire [9:0] y_cg0 = 10'd380 + (anim_cnt[5] ? 10'd2 : 10'd0);
+    wire [9:0] y_cp0 = 10'd380 + (anim_cnt[5] ? 10'd0 : 10'd2);
+    wire in_corner_goose0 = (scr_grp_w == 3'd0) && !(is_cut0 && cut_mode == 2'd1) &&
+                            (x >= 10'd40 && x < 10'd104 && y >= y_cg0 && y < y_cg0 + 10'd64);
+    wire in_corner_ppeem0 = (scr_grp_w == 3'd0) && !(is_cut0 && cut_mode == 2'd2) &&
+                            (x >= 10'd532 && x < 10'd596 && y >= y_cp0 && y < y_cp0 + 10'd64);
+
+    // Center Cutscene hero & weapon sprites
+    wire [2:0] cut_slide0 = (fx_phase < 5'd8) ? fx_phase[2:0] : 3'd7;
+    wire [2:0] cut_inv0   = 3'd7 - cut_slide0;
+    wire [9:0] cgoose_x0  = 10'd256 - ({7'd0, cut_inv0} * 10'd28);
+    wire [9:0] cgoose_y0  = 10'd126 + (fx_phase[1] ? 10'd0 : 10'd3);
+    wire in_cut_goose0    = is_cut0 && (cut_mode == 2'd1) &&
+                            (x >= cgoose_x0 && x < cgoose_x0 + 10'd128 && y >= cgoose_y0 && y < cgoose_y0 + 10'd128);
+
+    wire [9:0] cppeem_x0  = 10'd276 + ({7'd0, cut_inv0} * 10'd32);
+    wire [9:0] cppeem_y0  = 10'd128;
+    wire in_cut_ppeem0    = is_cut0 && (cut_mode == 2'd2) &&
+                            (x >= cppeem_x0 && x < cppeem_x0 + 10'd128 && y >= cppeem_y0 && y < cppeem_y0 + 10'd128);
+
+    wire club_swing0      = (fx_phase >= 5'd12 && fx_phase < 5'd16);
+    wire club_smash0      = (fx_phase >= 5'd16);
+    wire [9:0] cclub_x0   = club_smash0 ? 10'd192 :
+                            club_swing0 ? 10'd206 : (cppeem_x0 - 10'd46);
+    wire [9:0] cclub_y0   = club_smash0 ? (10'd214 + (fx_phase[0] ? 10'd0 : 10'd2)) :
+                            club_swing0 ? 10'd172 : 10'd126;
+    wire in_cut_club0     = is_cut0 && (cut_mode == 2'd2) &&
+                            (x >= cclub_x0 && x < cclub_x0 + 10'd64 && y >= cclub_y0 && y < cclub_y0 + 10'd64);
+
+    reg [13:0] spr_addr0;
     reg spr_active0;
     wire [9:0] sx_tt = x - 10'd16,  sy_tt = y - 10'd14;
     wire [9:0] sx_pt = x - 10'd546, sy_pt = y - 10'd14;
-    wire [9:0] sx_li = x - 10'd476, sy_li = y - 10'd88;
     wire [9:0] sx_lb = x - 10'd472, sy_lb = y - 10'd128;
     wire [9:0] sx_bq = (x < 10'd320) ? (x - 10'd120) : (x - 10'd496), sy_bq = y - 10'd94;
     wire [9:0] sx_pw = (x - 10'd132) >> 1, sy_pw = (y - 10'd196) >> 1;
     wire [9:0] sx_tw = (x - 10'd452) >> 1, sy_tw = (y - 10'd204) >> 1;
     wire [4:0] bx_bb = cx0 - 5'd4, by_bb = cy0 - 5'd4;
+    wire [9:0] sx_cg = x - 10'd40,  sy_cg = y - y_cg0;
+    wire [9:0] sx_cp = x - 10'd532, sy_cp = y - y_cp0;
+    wire [9:0] sx_mg = x - cgoose_x0, sy_mg = y - cgoose_y0;
+    wire [9:0] sx_mp = x - cppeem_x0, sy_mp = y - cppeem_y0;
+    wire [9:0] sx_mc = x - cclub_x0,  sy_mc = y - cclub_y0;
+    wire [4:0] cl_sx = sx_mc[5:1];
+    wire [4:0] cl_sy = club_smash0 ? (5'd31 - sy_mc[5:1]) : sy_mc[5:1];
 
     always @(*) begin
-        spr_addr0 = 12'd0;
+        spr_addr0 = 14'd0;
         spr_active0 = 1'b0;
-        if (in_bbomb0) begin
+        if (in_cut_club0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h640 + ({7'd0, by_bb} << 4) + ({7'd0, by_bb} << 3) + {7'd0, bx_bb};
+            spr_addr0 = 14'h1400 + {4'd0, cl_sy, cl_sx};
+        end else if (in_cut_goose0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 14'h1000 + {4'd0, sy_mg[6:2], sx_mg[6:2]};
+        end else if (in_cut_ppeem0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 14'h2000 + {2'd0, sy_mp[6:1], sx_mp[6:1]};
+        end else if (in_corner_goose0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 14'h1000 + {4'd0, sy_cg[5:1], sx_cg[5:1]};
+        end else if (in_corner_ppeem0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 14'h2000 + {2'd0, sy_cp[5:0], sx_cp[5:0]};
+        end else if (in_bbomb0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 14'h0640 + ({9'd0, by_bb} << 4) + ({9'd0, by_bb} << 3) + {9'd0, bx_bb};
         end else if (in_trophy_top0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h880 + (sy_tt[4:0] * 12'd24) + {7'd0, sx_tt[4:0]};
+            spr_addr0 = 14'h0880 + (sy_tt[4:0] * 14'd24) + {9'd0, sx_tt[4:0]};
         end else if (in_prof_top0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h400 + (sy_pt[4:0] * 12'd24) + {7'd0, sx_pt[4:0]};
-        end else if (in_leg_ice0) begin
-            spr_active0 = 1'b1;
-            spr_addr0 = 12'hAC0 + ({8'd0, sy_li[3:0]} << 4) + {8'd0, sx_li[3:0]};
+            spr_addr0 = 14'h0400 + (sy_pt[4:0] * 14'd24) + {9'd0, sx_pt[4:0]};
         end else if (in_leg_bomb0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h640 + (sy_lb[4:0] * 12'd24) + {7'd0, sx_lb[4:0]};
+            spr_addr0 = 14'h0640 + (sy_lb[4:0] * 14'd24) + {9'd0, sx_lb[4:0]};
         end else if (in_blast_quiz0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'hBC0 + (sy_bq[4:0] * 12'd24) + {7'd0, sx_bq[4:0]};
+            spr_addr0 = 14'h0BC0 + (sy_bq[4:0] * 14'd24) + {9'd0, sx_bq[4:0]};
         end else if (in_prof_win0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h000 + ({7'd0, sy_pw[4:0]} << 5) + {7'd0, sx_pw[4:0]};
+            spr_addr0 = 14'h0000 + ({9'd0, sy_pw[4:0]} << 5) + {9'd0, sx_pw[4:0]};
         end else if (in_trophy_win0) begin
             spr_active0 = 1'b1;
-            spr_addr0 = 12'h880 + (sy_tw[4:0] * 12'd24) + {7'd0, sx_tw[4:0]};
+            spr_addr0 = 14'h0880 + (sy_tw[4:0] * 14'd24) + {9'd0, sx_tw[4:0]};
         end
     end
 
@@ -146,7 +204,7 @@ module renderer (
     reg hs1, vs1, von1;
     reg [2:0] scr1;
     reg [7:0] static_ch1;
-    reg [3:0] spr_idx1;
+    reg [4:0] spr_idx1;
     reg spr_active1;
 
     always @(posedge clk or negedge rst_n) begin
@@ -155,7 +213,7 @@ module renderer (
             hs1 <= 1'b1; vs1 <= 1'b1; von1 <= 1'b0;
             scr1 <= 3'd1;
             static_ch1 <= 8'h20;
-            spr_idx1 <= 4'd0;
+            spr_idx1 <= 5'd0;
             spr_active1 <= 1'b0;
         end else begin
             x1 <= x; y1 <= y;
@@ -203,24 +261,40 @@ module renderer (
         end
     endfunction
 
-    function [11:0] spr_pal; input [3:0] idx;
+    function [11:0] spr_pal; input [4:0] idx;
         begin
             case (idx)
-                4'd1:  spr_pal = 12'h112;
-                4'd2:  spr_pal = 12'h235;
-                4'd3:  spr_pal = 12'h569;
-                4'd4:  spr_pal = 12'hfc9;
-                4'd5:  spr_pal = 12'hd96;
-                4'd6:  spr_pal = 12'hfff;
-                4'd7:  spr_pal = 12'hbce;
-                4'd8:  spr_pal = 12'hfd2;
-                4'd9:  spr_pal = 12'hc80;
-                4'd10: spr_pal = 12'hf34;
-                4'd11: spr_pal = 12'h912;
-                4'd12: spr_pal = 12'hf72;
-                4'd13: spr_pal = 12'h7ef;
-                4'd14: spr_pal = 12'h3af;
-                4'd15: spr_pal = 12'h3e8;
+                5'd1:  spr_pal = 12'h112;
+                5'd2:  spr_pal = 12'h235;
+                5'd3:  spr_pal = 12'h569;
+                5'd4:  spr_pal = 12'hfc9;
+                5'd5:  spr_pal = 12'hd96;
+                5'd6:  spr_pal = 12'hfff;
+                5'd7:  spr_pal = 12'hbce;
+                5'd8:  spr_pal = 12'hfd2;
+                5'd9:  spr_pal = 12'hc80;
+                5'd10: spr_pal = 12'hf34;
+                5'd11: spr_pal = 12'h912;
+                5'd12: spr_pal = 12'hf72;
+                5'd13: spr_pal = 12'h7ef;
+                5'd14: spr_pal = 12'h3af;
+                5'd15: spr_pal = 12'h3e8;
+                5'd16: spr_pal = 12'hffd;
+                5'd17: spr_pal = 12'hcb9;
+                5'd18: spr_pal = 12'he93;
+                5'd19: spr_pal = 12'hc72;
+                5'd20: spr_pal = 12'h679;
+                5'd21: spr_pal = 12'h457;
+                5'd22: spr_pal = 12'hea7;
+                5'd23: spr_pal = 12'hb75;
+                5'd24: spr_pal = 12'h943;
+                5'd25: spr_pal = 12'h322;
+                5'd26: spr_pal = 12'ha63;
+                5'd27: spr_pal = 12'h741;
+                5'd28: spr_pal = 12'h420;
+                5'd29: spr_pal = 12'h185;
+                5'd30: spr_pal = 12'h853;
+                5'd31: spr_pal = 12'h89a;
                 default: spr_pal = 12'h000;
             endcase
         end
@@ -340,10 +414,22 @@ module renderer (
                           (grade == 3'd2) ? 14'd750 : 14'd1200;
     bin2bcd u_next (.bin(next_th), .th(nth), .hu(nhu), .te(nte), .on(non));
 
+    wire [13:0] cut_show_sc = (fx_phase >= 5'd16) ? cut_new_score : cut_old_score;
+    wire [3:0] cth, chu, cte, con;
+    bin2bcd u_cutsc (.bin(cut_show_sc), .th(cth), .hu(chu), .te(cte), .on(con));
+    wire [13:0] cut_delta_sc = (cut_mode == 2'd1) ? (cut_new_score - cut_old_score) :
+                               (cut_old_score >= cut_new_score) ? (cut_old_score - cut_new_score) : 14'd0;
+    wire [3:0] dth, dhu, dte, don;
+    bin2bcd u_cutdlt (.bin(cut_delta_sc), .th(dth), .hu(dhu), .te(dte), .on(don));
+
     wire [6:0] cc1 = x1[9:3];
     wire [4:0] cr1 = y1[8:4];
     wire [2:0] px1 = x1[2:0];
     wire [3:0] py1 = y1[3:0];
+
+    wire is_cut1 = (screen == 5'd18) && (cut_mode != 2'd0);
+    wire in_cut_card1 = is_cut1 && (x1 >= 10'd128 && x1 <= 10'd511 && y1 >= 10'd74 && y1 <= 10'd395);
+    wire in_cut_mask1 = is_cut1 && (x1 >= 10'd118 && x1 <= 10'd519 && y1 >= 10'd70 && y1 <= 10'd403);
 
     wire has_ice = (|ice);
     wire rot_warn = (scr1 == 3'd0) && (grade == 3'd4) && (rot_time <= 6'd3) && (rot_time != 6'd0);
@@ -371,7 +457,76 @@ module renderer (
     always @(*) begin
         dyn_ch = static_ch1;
         case (scr1)
-            3'd0: begin // PLAY
+            3'd0: begin // PLAY (plus Cutscene overlay text when is_cut1)
+                if (in_cut_mask1) dyn_ch = 8'h20;
+                // Cutscene subtitle row 22 (y=352..367, cc=23..56) inside center Score box
+                if (is_cut1 && cr1 == 5'd22 && cc1 >= 7'd23 && cc1 <= 7'd56) begin
+                    if (cut_mode == 2'd1) begin
+                        if (fx_phase < 5'd16) begin
+                            // "GOOSE GRANTS POWER!  GRADE X -> Y " (cc=23..56)
+                            case (cc1 - 7'd23)
+                                7'd0:  dyn_ch = 8'h47; 7'd1:  dyn_ch = 8'h4F; 7'd2:  dyn_ch = 8'h4F;
+                                7'd3:  dyn_ch = 8'h53; 7'd4:  dyn_ch = 8'h45; 7'd6:  dyn_ch = 8'h47;
+                                7'd7:  dyn_ch = 8'h52; 7'd8:  dyn_ch = 8'h41; 7'd9:  dyn_ch = 8'h4E;
+                                7'd10: dyn_ch = 8'h54; 7'd11: dyn_ch = 8'h53; 7'd13: dyn_ch = 8'h50;
+                                7'd14: dyn_ch = 8'h4F; 7'd15: dyn_ch = 8'h57; 7'd16: dyn_ch = 8'h45;
+                                7'd17: dyn_ch = 8'h52; 7'd18: dyn_ch = 8'h21;
+                                7'd21: dyn_ch = 8'h47; 7'd22: dyn_ch = 8'h52; 7'd23: dyn_ch = 8'h41;
+                                7'd24: dyn_ch = 8'h44; 7'd25: dyn_ch = 8'h45;
+                                7'd27: dyn_ch = gletter(cut_old_grade);
+                                7'd29: dyn_ch = 8'h2D; 7'd30: dyn_ch = 8'h3E;
+                                7'd32: dyn_ch = gletter(cut_new_grade);
+                                default: dyn_ch = 8'h20;
+                            endcase
+                        end else begin
+                            // "POWER BOOST! +XXXX PTS  GRADE X>Y "
+                            case (cc1 - 7'd23)
+                                7'd0:  dyn_ch = 8'h50; 7'd1:  dyn_ch = 8'h4F; 7'd2:  dyn_ch = 8'h57;
+                                7'd3:  dyn_ch = 8'h45; 7'd4:  dyn_ch = 8'h52; 7'd6:  dyn_ch = 8'h42;
+                                7'd7:  dyn_ch = 8'h4F; 7'd8:  dyn_ch = 8'h4F; 7'd9:  dyn_ch = 8'h53;
+                                7'd10: dyn_ch = 8'h54; 7'd11: dyn_ch = 8'h21;
+                                7'd13: dyn_ch = 8'h2B; 7'd14: dyn_ch = adig(dth); 7'd15: dyn_ch = adig(dhu);
+                                7'd16: dyn_ch = adig(dte); 7'd17: dyn_ch = adig(don);
+                                7'd19: dyn_ch = 8'h50; 7'd20: dyn_ch = 8'h54; 7'd21: dyn_ch = 8'h53;
+                                7'd24: dyn_ch = 8'h47; 7'd25: dyn_ch = 8'h52; 7'd26: dyn_ch = 8'h41;
+                                7'd27: dyn_ch = 8'h44; 7'd28: dyn_ch = 8'h45;
+                                7'd30: dyn_ch = gletter(cut_new_grade);
+                                default: dyn_ch = 8'h20;
+                            endcase
+                        end
+                    end else begin
+                        if (fx_phase < 5'd16) begin
+                            // "PPEEM SWINGS HIS CLUB! WATCH OUT! "
+                            case (cc1 - 7'd23)
+                                7'd0:  dyn_ch = 8'h50; 7'd1:  dyn_ch = 8'h50; 7'd2:  dyn_ch = 8'h45;
+                                7'd3:  dyn_ch = 8'h45; 7'd4:  dyn_ch = 8'h4D; 7'd6:  dyn_ch = 8'h53;
+                                7'd7:  dyn_ch = 8'h57; 7'd8:  dyn_ch = 8'h49; 7'd9:  dyn_ch = 8'h4E;
+                                7'd10: dyn_ch = 8'h47; 7'd11: dyn_ch = 8'h53; 7'd13: dyn_ch = 8'h48;
+                                7'd14: dyn_ch = 8'h49; 7'd15: dyn_ch = 8'h53; 7'd17: dyn_ch = 8'h43;
+                                7'd18: dyn_ch = 8'h4C; 7'd19: dyn_ch = 8'h55; 7'd20: dyn_ch = 8'h42;
+                                7'd21: dyn_ch = 8'h21;
+                                7'd23: dyn_ch = 8'h57; 7'd24: dyn_ch = 8'h41; 7'd25: dyn_ch = 8'h54;
+                                7'd26: dyn_ch = 8'h43; 7'd27: dyn_ch = 8'h48; 7'd29: dyn_ch = 8'h4F;
+                                7'd30: dyn_ch = 8'h55; 7'd31: dyn_ch = 8'h54; 7'd32: dyn_ch = 8'h21;
+                                default: dyn_ch = 8'h20;
+                            endcase
+                        end else begin
+                            // "SMASH! -XXXX PTS   DEMOTE TO X!   "
+                            case (cc1 - 7'd23)
+                                7'd0:  dyn_ch = 8'h53; 7'd1:  dyn_ch = 8'h4D; 7'd2:  dyn_ch = 8'h41;
+                                7'd3:  dyn_ch = 8'h53; 7'd4:  dyn_ch = 8'h48; 7'd5:  dyn_ch = 8'h21;
+                                7'd7:  dyn_ch = 8'h2D; 7'd8:  dyn_ch = adig(dth); 7'd9:  dyn_ch = adig(dhu);
+                                7'd10: dyn_ch = adig(dte); 7'd11: dyn_ch = adig(don);
+                                7'd13: dyn_ch = 8'h50; 7'd14: dyn_ch = 8'h54; 7'd15: dyn_ch = 8'h53;
+                                7'd18: dyn_ch = 8'h44; 7'd19: dyn_ch = 8'h45; 7'd20: dyn_ch = 8'h4D;
+                                7'd21: dyn_ch = 8'h4F; 7'd22: dyn_ch = 8'h54; 7'd23: dyn_ch = 8'h45;
+                                7'd25: dyn_ch = 8'h54; 7'd26: dyn_ch = 8'h4F;
+                                7'd28: dyn_ch = gletter(cut_new_grade); 7'd29: dyn_ch = 8'h21;
+                                default: dyn_ch = 8'h20;
+                            endcase
+                        end
+                    end
+                end
                 // "YOU" under current grade box (boxes at cc=43,48,53,58,63)
                 if (cr1 == 5'd2) begin
                     if (grade == 3'd0 && cc1 == 7'd42) dyn_ch = 8'h59;
@@ -614,18 +769,51 @@ module renderer (
     always @(*) begin
         hch = 8'h20;
         case (scr1)
-            3'd0: if (br1 == 4'd0) begin
-                case (bc1)
-                    6'd3:  hch = 8'h53; // S
-                    6'd4:  hch = 8'h43; // C
-                    6'd5:  hch = 8'h4F; // O
-                    6'd6:  hch = 8'h52; // R
-                    6'd7:  hch = 8'h45; // E
-                    6'd9:  hch = adig(sth);
-                    6'd10: hch = adig(shu);
-                    6'd11: hch = adig(ste);
-                    6'd12: hch = adig(son);
-                endcase
+            3'd0: begin
+                if (br1 == 4'd0) begin
+                    case (bc1)
+                        6'd3:  hch = 8'h53; // S
+                        6'd4:  hch = 8'h43; // C
+                        6'd5:  hch = 8'h4F; // O
+                        6'd6:  hch = 8'h52; // R
+                        6'd7:  hch = 8'h45; // E
+                        6'd9:  hch = adig(sth);
+                        6'd10: hch = adig(shu);
+                        6'd11: hch = adig(ste);
+                        6'd12: hch = adig(son);
+                    endcase
+                end else if (is_cut1 && br1 == 4'd2) begin
+                    // Cutscene Top Banner (y=76..107): "GRADE UP! X > Y" or "DEMOTED! X > Y"
+                    if (cut_mode == 2'd1) begin
+                        case (bc1)
+                            6'd13: hch = 8'h47; 6'd14: hch = 8'h52; 6'd15: hch = 8'h41;
+                            6'd16: hch = 8'h44; 6'd17: hch = 8'h45; 6'd19: hch = 8'h55;
+                            6'd20: hch = 8'h50; 6'd21: hch = 8'h21;
+                            6'd23: hch = gletter(cut_old_grade);
+                            6'd25: hch = 8'h3E;
+                            6'd27: hch = gletter(cut_new_grade);
+                        endcase
+                    end else begin
+                        case (bc1)
+                            6'd13: hch = 8'h44; 6'd14: hch = 8'h45; 6'd15: hch = 8'h4D;
+                            6'd16: hch = 8'h4F; 6'd17: hch = 8'h54; 6'd18: hch = 8'h45;
+                            6'd19: hch = 8'h44; 6'd20: hch = 8'h21;
+                            6'd22: hch = gletter(cut_old_grade);
+                            6'd24: hch = 8'h3E;
+                            6'd26: hch = gletter(cut_new_grade);
+                        endcase
+                    end
+                end else if (is_cut1 && br1 == 4'd9) begin
+                    // Cutscene Center Big Score (y=300..331): "SCORE XXXX" (+ delta sign after phase 16)
+                    case (bc1)
+                        6'd13: hch = 8'h53; 6'd14: hch = 8'h43; 6'd15: hch = 8'h4F;
+                        6'd16: hch = 8'h52; 6'd17: hch = 8'h45;
+                        6'd19: hch = adig(cth); 6'd20: hch = adig(chu);
+                        6'd21: hch = adig(cte); 6'd22: hch = adig(con);
+                        6'd24: hch = (fx_phase >= 5'd16) ? ((cut_mode == 2'd1) ? 8'h2B : 8'h2D) : 8'h20;
+                        6'd25: hch = (fx_phase >= 5'd16) ? 8'h21 : 8'h20;
+                    endcase
+                end
             end
             3'd1: if (br1 == 4'd2) begin
                 case (bc1)
@@ -759,11 +947,12 @@ module renderer (
     wire [9:0] ice_bar_w = {4'd0, ice_time} * 10'd3; // max 40*3 = 120
     wire ice_bar_fg = ice_bar_bg && has_ice && ((x1 - 10'd24) < ice_bar_w);
 
-    // Legend mini 20x20 icons (Green Ghost & Red Ghost; Ice & Bomb use sprites!)
+    // Legend mini 20x20 icons matching actual board cells (Ice frost, Green/Red translucent Ghosts)
+    wire in_leg_ice   = (scr1 == 3'd0) && (x1 >= 10'd474 && x1 < 10'd494 && y1 >= 10'd86  && y1 < 10'd106);
     wire in_leg_green = (scr1 == 3'd0) && (x1 >= 10'd474 && x1 < 10'd494 && y1 >= 10'd178 && y1 < 10'd198);
     wire in_leg_red   = (scr1 == 3'd0) && (x1 >= 10'd474 && x1 < 10'd494 && y1 >= 10'd226 && y1 < 10'd246);
 
-    // Board cells
+    // Board cells & Clear/Prediction FX math
     wire [2:0] cidx1 = color[cell_id1 * 3 +: 3];
     wire occ_cell1   = occupied[cell_id1];
     wire ice_cell1   = ice[cell_id1];
@@ -771,6 +960,17 @@ module renderer (
     wire sel_used    = sel_none ? 1'b1 : slot_used[sel_sw];
     wire ghost_show  = (screen == 5'd1) && !sel_none && !sel_used;
     wire ghost_cell1 = ghost_mask[cell_id1] && ghost_show;
+    wire pred_cell1  = ghost_show && ghost_fits && pred_clear_mask[cell_id1];
+    wire any_pred    = ghost_show && ghost_fits && (|pred_clear_mask);
+    wire fx_cell1    = (screen == 5'd17) && fx_clear_mask[cell_id1];
+    wire [4:0] dx_c  = (cx1 >= 5'd16) ? (cx1 - 5'd16) : (5'd15 - cx1);
+    wire [4:0] dy_c  = (cy1 >= 5'd16) ? (cy1 - 5'd16) : (5'd15 - cy1);
+    wire [4:0] rad_c = (dx_c > dy_c) ? dx_c : dy_c;
+    wire [4:0] keep_r = 5'd15 - {1'b0, fx_phase[3:0]};
+    wire [1:0] neon_sel = anim_cnt[4:3] + brow1[1:0] + bcol1[1:0];
+    wire [11:0] pred_neon = (neon_sel == 2'd0) ? 12'h5ff :
+                            (neon_sel == 2'd1) ? 12'hfe4 :
+                            (neon_sel == 2'd2) ? 12'hf6e : 12'h6fb;
     wire cursor_cell1 = (screen == 5'd1) && (cell_id1 == {cursor_row, cursor_col});
     wire cursor_bracket = cursor_cell1 &&
                           ((cx1 < 5'd8 || cx1 > 5'd23) && (cy1 < 5'd3 || cy1 > 5'd28) ||
@@ -933,6 +1133,36 @@ module renderer (
                        diamond(x1, y1, 10'd568, 10'd368, 3'd6) ||
                        diamond(x1, y1, 10'd460, 10'd424, 3'd4));
 
+    // Cutscene Modal Geometry, Aura, Energy Beam & Club Smash Impact (Stage 2)
+    wire in_cut_sh       = is_cut1 && in_rbox(x1, y1, 10'd134, 10'd80,  10'd517, 10'd401, 4'd10);
+    wire in_cut_box      = in_cut_card1 && in_rbox(x1, y1, 10'd128, 10'd74, 10'd511, 10'd395, 4'd10);
+    wire cut_bd          = in_cut_card1 && in_rbox_edge(x1, y1, 10'd128, 10'd74, 10'd511, 10'd395, 4'd10, 3'd3);
+    wire cut_hdr         = in_cut_box && (y1 < 10'd114);
+    wire in_cut_scorebox = is_cut1 && in_rbox(x1, y1, 10'd160, 10'd286, 10'd479, 10'd376, 4'd8);
+    wire cut_score_bd    = is_cut1 && in_rbox_edge(x1, y1, 10'd160, 10'd286, 10'd479, 10'd376, 4'd8, 3'd2);
+
+    // Goose Power Aura + Golden Energy Beam toward center score
+    wire [9:0] gd_x = (x1 > 10'd320) ? (x1 - 10'd320) : (10'd320 - x1);
+    wire [9:0] gd_y = (y1 > 10'd190) ? (y1 - 10'd190) : (10'd190 - y1);
+    wire [10:0] g_dist = {1'b0, gd_x} + {1'b0, gd_y};
+    wire [9:0] aura_r1 = 10'd44 + ({7'd0, fx_phase[2:0]} << 3);
+    wire [9:0] aura_r2 = 10'd24 + ({7'd0, fx_phase[2:0]} << 2);
+    wire cut_goose_aura = is_cut1 && (cut_mode == 2'd1) && in_cut_box && !cut_hdr && !in_cut_scorebox &&
+                          ((g_dist >= aura_r1 && g_dist <= aura_r1 + 10'd8) ||
+                           (g_dist >= aura_r2 && g_dist <= aura_r2 + 10'd6));
+    wire cut_goose_beam = is_cut1 && (cut_mode == 2'd1) && (fx_phase >= 5'd10) &&
+                          (y1 >= 10'd236 && y1 < 10'd286) && (gd_x <= 10'd24);
+
+    // PPeem Club Impact Starburst at (236, 272) when smash lands (fx_phase >= 16)
+    wire [9:0] imp_dx = (x1 > 10'd236) ? (x1 - 10'd236) : (10'd236 - x1);
+    wire [9:0] imp_dy = (y1 > 10'd272) ? (y1 - 10'd272) : (10'd272 - y1);
+    wire cut_smash_hit  = is_cut1 && (cut_mode == 2'd2) && (fx_phase >= 5'd16 && fx_phase < 5'd28) &&
+                          ((imp_dx + imp_dy <= 10'd30) ||
+                           (imp_dx <= 10'd3 && imp_dy <= 10'd38) ||
+                           (imp_dy <= 10'd3 && imp_dx <= 10'd38) ||
+                           (imp_dx == imp_dy && imp_dx <= 10'd24));
+    wire cut_smash_core = cut_smash_hit && (imp_dx + imp_dy <= 10'd12);
+
     // Final RGB mux
     reg [11:0] rgb;
     always @(*) begin
@@ -982,12 +1212,40 @@ module renderer (
                 else if (y1 < 10'd80) rgb = 12'h248;
                 else rgb = 12'h125;
             end
-            if (in_leg_green) rgb = bb_tile(3'd1, x1 - 10'd474, y1 - 10'd178, 6'd20, 3'd2);
-            if (in_leg_red)   rgb = bb_tile(3'd2, x1 - 10'd474, y1 - 10'd226, 6'd20, 3'd2);
+            if (in_leg_ice) begin
+                rgb = bb_tile(3'd3, x1 - 10'd474, y1 - 10'd86, 6'd20, 3'd2);
+                if ((x1 - 10'd474) <= 10'd1 || (x1 - 10'd474) >= 10'd18 ||
+                    (y1 - 10'd86) <= 10'd1  || (y1 - 10'd86) >= 10'd18)
+                    rgb = 12'h9ef;
+                else if (((x1 - 10'd474) + (y1 - 10'd86)) == 10'd7 ||
+                         ((x1 - 10'd474) + (y1 - 10'd86)) == 10'd8 ||
+                         ((x1 - 10'd474) + (y1 - 10'd86)) == 10'd30 ||
+                         ((x1 - 10'd474) + (y1 - 10'd86)) == 10'd31)
+                    rgb = 12'hcff;
+            end
+            if (in_leg_green) begin
+                rgb = 12'h124;
+                if ((x1 - 10'd474) <= 10'd1 || (x1 - 10'd474) >= 10'd18 ||
+                    (y1 - 10'd178) <= 10'd1 || (y1 - 10'd178) >= 10'd18)
+                    rgb = 12'h4f9;
+                else if (x1[0] ^ y1[0])
+                    rgb = 12'h3a6;
+            end
+            if (in_leg_red) begin
+                rgb = 12'h124;
+                if ((x1 - 10'd474) <= 10'd1 || (x1 - 10'd474) >= 10'd18 ||
+                    (y1 - 10'd226) <= 10'd1 || (y1 - 10'd226) >= 10'd18)
+                    rgb = 12'hf45;
+                else if (x1[0] ^ y1[0])
+                    rgb = 12'ha23;
+            end
 
             if (in_board_sh)  rgb = 12'h012;
             if (in_board_frm) begin
-                if (board_frm_bd) rgb = rot_warn ? (anim_cnt[3] ? 12'hf44 : 12'hfc2) : 12'h47c;
+                if (board_frm_bd)
+                    rgb = (screen == 5'd17) ? (fx_phase[1] ? 12'hfff : 12'h5ff) :
+                          any_pred ? (anim_cnt[3] ? 12'hfe4 : 12'h5ff) :
+                          rot_warn ? (anim_cnt[3] ? 12'hf44 : 12'hfc2) : 12'h47c;
                 else rgb = 12'h113;
             end
 
@@ -1021,6 +1279,46 @@ module renderer (
                         rgb = ghost_fits ? 12'h4f9 : 12'hf45;
                     else if (x1[0] ^ y1[0])
                         rgb = ghost_fits ? 12'h3a6 : 12'ha23;
+                end
+
+                // Block Blast anticipated clear neon aurora & sparkle aura (while hovering valid fit!)
+                if (pred_cell1) begin
+                    if (cx1 <= 5'd2 || cx1 >= 5'd29 || cy1 <= 5'd2 || cy1 >= 5'd29)
+                        rgb = pred_neon;
+                    else if ((cx1 + cy1) == {1'b0, anim_cnt[4:0]} ||
+                             (cx1 == 5'd4 && cy1 == 5'd4))
+                        rgb = 12'hfff;
+                    else if (!occ_cell1 && (x1[0] ^ y1[0]))
+                        rgb = 12'h7ef;
+                end
+
+                // Line clear flash & shrink-dissolve animation (S_CLEAR_FX = 5'd17)
+                if (fx_cell1) begin
+                    if (!fx_phase[4]) begin
+                        // Flash & pulse phase (0..15)
+                        if (!fx_phase[1]) begin
+                            if (rad_c >= 5'd12)      rgb = 12'h5ff;
+                            else if (rad_c >= 5'd8)  rgb = 12'hfe5;
+                            else                     rgb = 12'hfff;
+                        end else if (rad_c >= 5'd13) begin
+                            rgb = 12'hfe4;
+                        end
+                    end else begin
+                        // Shrink inward & burst particles dissolve phase (16..31)
+                        if (cx1 == 5'd0 || cy1 == 5'd0) rgb = 12'h012;
+                        else if (cx1 == 5'd1 || cy1 == 5'd1) rgb = 12'h113;
+                        else if (cx1 == 5'd31 || cy1 == 5'd31) rgb = 12'h236;
+                        else rgb = 12'h124;
+
+                        if (rad_c <= keep_r) begin
+                            if (rad_c == keep_r)
+                                rgb = fx_phase[0] ? 12'hfff : 12'h5ff;
+                            else
+                                rgb = fx_phase[2] ? 12'hfe6 : bb_light(cidx1);
+                        end else if ((dx_c == dy_c) && (dx_c >= keep_r + 5'd1) && (dx_c <= keep_r + 5'd3)) begin
+                            rgb = fx_phase[0] ? 12'hfff : 12'hfc2;
+                        end
+                    end
                 end
 
                 // Golden cursor corner brackets
@@ -1081,17 +1379,51 @@ module renderer (
             end
         end
 
+        // Cutscene Modal Overlay (Grade Up = Goose Power! / Demoted = PPeem Club Smash!)
+        if (is_cut1) begin
+            if (in_cut_sh) rgb = 12'h001;
+            if (in_cut_box) begin
+                if (cut_bd) begin
+                    rgb = (cut_mode == 2'd1) ? (fx_phase[1] ? 12'hfe4 : 12'h5ff) :
+                                               (fx_phase[1] ? 12'hf34 : 12'hf82);
+                end else if (cut_hdr) begin
+                    if (y1 >= 10'd111)
+                        rgb = (cut_mode == 2'd1) ? 12'hfe4 : 12'hf44;
+                    else
+                        rgb = (cut_mode == 2'd1) ? 12'hb70 : 12'h712;
+                end else begin
+                    rgb = (cut_mode == 2'd1) ? 12'h126 : 12'h212;
+                end
+            end
+            if (cut_goose_aura) rgb = fx_phase[0] ? 12'hfe4 : 12'h5ff;
+            if (cut_goose_beam) rgb = (gd_x < 10'd14) ? 12'hff8 : 12'h5ff;
+            if (in_cut_scorebox) begin
+                if (cut_score_bd)
+                    rgb = (fx_phase >= 5'd16) ? ((cut_mode == 2'd1) ? 12'h3e8 : 12'hf44) : 12'h47b;
+                else if (fx_phase >= 5'd16 && fx_phase <= 5'd20)
+                    rgb = (cut_mode == 2'd1) ? 12'h143 : 12'h511;
+                else
+                    rgb = 12'h013;
+            end
+        end
+
         // Pixel-art sprites
-        if (spr_active1 && spr_idx1 != 4'd0)
+        if (spr_active1 && spr_idx1 != 5'd0)
             rgb = spr_pal(spr_idx1);
 
+        // Impact starburst on top of smash point
+        if (cut_smash_core) rgb = 12'hfff;
+        else if (cut_smash_hit) rgb = fx_phase[0] ? 12'hfe4 : 12'hf62;
+
         // Bomb countdown digit on top of bomb sprite
-        if (bomb_dig_pix)
+        if (bomb_dig_pix && !in_cut_card1)
             rgb = (bomb_count <= 4'd2 && anim_cnt[4]) ? 12'hff4 : 12'hfff;
 
         // Text overlays
         if (text_pix && scr1 != 3'd5) begin
-            if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && rot_warn)
+            if (is_cut1 && cr1 == 5'd22 && cc1 >= 7'd23 && cc1 <= 7'd56)
+                rgb = (fx_phase >= 5'd16) ? ((cut_mode == 2'd1) ? 12'h5fa : 12'hf88) : 12'hff8;
+            else if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && rot_warn)
                 rgb = anim_cnt[3] ? 12'hf55 : 12'hfc2;
             else if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && ice_blocking)
                 rgb = 12'h7ef;
@@ -1103,7 +1435,10 @@ module renderer (
                 rgb = 12'heef;
         end
         if (head_pix) begin
-            if (scr1 == 3'd4 || scr1 == 3'd1) rgb = 12'hfd4;
+            if (is_cut1 && br1 == 4'd2) rgb = 12'hfff;
+            else if (is_cut1 && br1 == 4'd9)
+                rgb = (fx_phase >= 5'd16) ? ((cut_mode == 2'd1) ? 12'h4f9 : 12'hf55) : 12'hfe4;
+            else if (scr1 == 3'd4 || scr1 == 3'd1) rgb = 12'hfd4;
             else if (scr1 == 3'd3) rgb = 12'hf77;
             else rgb = 12'hfff;
         end

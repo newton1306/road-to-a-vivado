@@ -1,4 +1,7 @@
-module game_ctrl (
+module game_ctrl #(
+    parameter integer CLEAR_FX_CYCLES = 16,
+    parameter integer CUTSCENE_CYCLES = 24
+)(
     input  wire clk,
     input  wire rst_n,
     input  wire tick,
@@ -91,6 +94,13 @@ module game_ctrl (
     output reg  [2:0] check_col,
     output reg  [2:0] check_row,
     output reg  [1:0] check_slot,
+    output reg  [63:0] fx_mask,
+    output reg  [4:0] fx_phase,
+    output reg  [1:0] cut_mode,
+    output reg  [2:0] cut_old_grade,
+    output reg  [2:0] cut_new_grade,
+    output reg  [13:0] cut_old_score,
+    output reg  [13:0] cut_new_score,
     output reg  sfx_move,
     output reg  sfx_place,
     output reg  sfx_clear,
@@ -106,7 +116,10 @@ module game_ctrl (
     localparam [4:0] S_BOMB = 5'd4, S_EXPLODE = 5'd5, S_QUIZ = 5'd6, S_HAZARD = 5'd7;
     localparam [4:0] S_LEVEL = 5'd8, S_REFILL = 5'd9, S_CHECK = 5'd10, S_TIMEOUT = 5'd11;
     localparam [4:0] S_MELT = 5'd12, S_START = 5'd13, S_GAMEOVER = 5'd14, S_WIN = 5'd15;
-    localparam [4:0] S_ROTATE = 5'd16;
+    localparam [4:0] S_ROTATE = 5'd16, S_CLEAR_FX = 5'd17, S_CUTSCENE = 5'd18;
+
+    localparam [25:0] CLEAR_STEP = (CLEAR_FX_CYCLES >= 32) ? (CLEAR_FX_CYCLES / 32) : 26'd1;
+    localparam [25:0] CUT_STEP   = (CUTSCENE_CYCLES >= 32) ? (CUTSCENE_CYCLES / 32) : 26'd1;
 
     reg [7:0] check_cnt;
     reg sub;
@@ -115,6 +128,11 @@ module game_ctrl (
     reg [5:0] bombs_since;
     reg [1:0] prev_sel_sw;
     reg drop_pending;
+    reg [25:0] fx_cnt;
+    reg fx_commit;
+    reg [1:0] cut_ret;
+    reg [13:0] boost_tmp;
+    reg [2:0]  nxt_g_tmp;
     integer i;
     reg [13:0] pop;
     reg [13:0] line_pts;
@@ -197,6 +215,9 @@ module game_ctrl (
             rot_load <= 0; rot_en <= 0; start_load <= 0;
             tray0 <= 4'd0; tray1 <= 4'd1; tray2 <= 4'd2;
             final_grade <= 3'd0; place_color <= 3'd0;
+            fx_mask <= 64'd0; fx_phase <= 5'd0; fx_cnt <= 26'd0; fx_commit <= 1'b0;
+            cut_mode <= 2'd0; cut_old_grade <= 3'd0; cut_new_grade <= 3'd0;
+            cut_old_score <= 14'd0; cut_new_score <= 14'd0; cut_ret <= 2'd0;
             sfx_move <= 0; sfx_place <= 0; sfx_clear <= 0; sfx_defuse <= 0;
             sfx_explode <= 0; sfx_quiz_ok <= 0; sfx_quiz_bad <= 0;
             sfx_promote <= 0; sfx_win <= 0; sfx_gameover <= 0;
@@ -350,17 +371,37 @@ module game_ctrl (
                     end
                 end
                 S_CLEAR: begin
-                    if (!sub) begin
-                        if (n_clear != 5'd0) begin
-                            clear_en <= 1'b1;
-                            score_add_en <= 1'b1;
-                            score_add_amt <= line_pts + (defuse_now ? 14'd50 : 14'd0);
-                            if (defuse_now) sfx_defuse <= 1'b1;
-                            else sfx_clear <= 1'b1;
-                        end
-                        sub <= 1'b1;
+                    if (n_clear != 5'd0) begin
+                        fx_mask <= clear_mask;
+                        score_add_en <= 1'b1;
+                        score_add_amt <= line_pts + (defuse_now ? 14'd50 : 14'd0);
+                        if (defuse_now) sfx_defuse <= 1'b1;
+                        else sfx_clear <= 1'b1;
+                        fx_phase <= 5'd0;
+                        fx_cnt <= 26'd0;
+                        fx_commit <= 1'b0;
+                        state <= S_CLEAR_FX;
                     end else begin
-                        sub <= 1'b0;
+                        state <= S_BOMB;
+                    end
+                end
+                S_CLEAR_FX: begin
+                    if (!fx_commit) begin
+                        if (fx_cnt + 26'd1 >= CLEAR_STEP) begin
+                            fx_cnt <= 26'd0;
+                            if (fx_phase == 5'd31) begin
+                                clear_en <= 1'b1;
+                                fx_commit <= 1'b1;
+                            end else begin
+                                fx_phase <= fx_phase + 5'd1;
+                            end
+                        end else begin
+                            fx_cnt <= fx_cnt + 26'd1;
+                        end
+                    end else begin
+                        fx_commit <= 1'b0;
+                        fx_phase <= 5'd0;
+                        fx_mask <= 64'd0;
                         state <= S_BOMB;
                     end
                 end
@@ -390,11 +431,17 @@ module game_ctrl (
                             sfx_quiz_ok <= 1'b1;
                             sub <= 1'b1;
                         end else if (quiz_wrong || quiz_timeout) begin
-                            lvl_demote_en <= 1'b1;
-                            score_load_en <= 1'b1;
-                            score_load_val <= floor_of((grade > 3'd0) ? (grade - 3'd1) : 3'd0);
+                            nxt_g_tmp = (grade > 3'd0) ? (grade - 3'd1) : 3'd0;
+                            cut_mode <= 2'd2;
+                            cut_old_grade <= grade;
+                            cut_new_grade <= nxt_g_tmp;
+                            cut_old_score <= score;
+                            cut_new_score <= floor_of(nxt_g_tmp);
+                            fx_phase <= 5'd0;
+                            fx_cnt <= 26'd0;
+                            cut_ret <= 2'd2;
                             sfx_quiz_bad <= 1'b1;
-                            sub <= 1'b1;
+                            state <= S_CUTSCENE;
                         end
                     end else begin
                         sub <= 1'b0;
@@ -442,9 +489,21 @@ module game_ctrl (
                             final_grade <= 3'd4;
                             sfx_win <= 1'b1;
                             state <= S_WIN;
+                        end else if (grade_of_score(score) > grade) begin
+                            boost_tmp = (score + 14'd50 >= 14'd2000) ? 14'd1999 : (score + 14'd50);
+                            cut_mode <= 2'd1;
+                            cut_old_grade <= grade;
+                            cut_new_grade <= grade_of_score(boost_tmp);
+                            cut_old_score <= score;
+                            cut_new_score <= boost_tmp;
+                            fx_phase <= 5'd0;
+                            fx_cnt <= 26'd0;
+                            cut_ret <= (slot_used == 3'd7) ? 2'd1 : 2'd0;
+                            lvl_chk_en <= 1'b1;
+                            sfx_promote <= 1'b1;
+                            state <= S_CUTSCENE;
                         end else begin
                             lvl_chk_en <= 1'b1;
-                            if (grade_of_score(score) > grade) sfx_promote <= 1'b1;
                             sub <= 1'b1;
                         end
                     end else begin
@@ -452,6 +511,31 @@ module game_ctrl (
                         check_cnt <= 8'd0;
                         if (slot_used == 3'd7) state <= S_REFILL;
                         else state <= S_CHECK;
+                    end
+                end
+                S_CUTSCENE: begin
+                    // Apply score/grade shift right at mid-cutscene (power beam / club smash impact!)
+                    if (fx_phase == 5'd16 && fx_cnt == 26'd0) begin
+                        score_load_en <= 1'b1;
+                        score_load_val <= cut_new_score;
+                        if (cut_mode == 2'd2) lvl_demote_en <= 1'b1;
+                    end else if (fx_phase == 5'd17 && fx_cnt == 26'd0 && cut_mode == 2'd1) begin
+                        lvl_chk_en <= 1'b1;
+                    end
+                    if (fx_cnt + 26'd1 >= CUT_STEP) begin
+                        fx_cnt <= 26'd0;
+                        if (fx_phase == 5'd31) begin
+                            fx_phase <= 5'd0;
+                            cut_mode <= 2'd0;
+                            check_cnt <= 8'd0;
+                            if (cut_ret == 2'd2) state <= S_HAZARD;
+                            else if (cut_ret == 2'd1) state <= S_REFILL;
+                            else state <= S_CHECK;
+                        end else begin
+                            fx_phase <= fx_phase + 5'd1;
+                        end
+                    end else begin
+                        fx_cnt <= fx_cnt + 26'd1;
                     end
                 end
                 S_REFILL: begin
@@ -515,6 +599,11 @@ module game_ctrl (
                 haz_step     <= 2'd0;
                 dragging     <= 1'b0;
                 drop_pending <= 1'b0;
+                fx_phase     <= 5'd0;
+                fx_cnt       <= 26'd0;
+                fx_commit    <= 1'b0;
+                fx_mask      <= 64'd0;
+                cut_mode     <= 2'd0;
                 quiz_clear   <= 1'b1;
                 start_load   <= 1'b1;
                 sfx_promote  <= 1'b1;

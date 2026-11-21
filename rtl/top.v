@@ -77,6 +77,11 @@ module top (
     wire gc_dragging, gc_quiz_clear, gc_quiz_click_submit;
     wire [1:0] gc_drag_slot;
     wire [3:0] gc_tray0, gc_tray1, gc_tray2;
+    wire [63:0] gc_fx_mask, pred_clear_mask;
+    wire [4:0]  gc_fx_phase;
+    wire [1:0]  gc_cut_mode;
+    wire [2:0]  gc_cut_old_grade, gc_cut_new_grade;
+    wire [13:0] gc_cut_old_score, gc_cut_new_score;
     wire sfx_move, sfx_place, sfx_clear, sfx_defuse, sfx_explode;
     wire sfx_quiz_ok, sfx_quiz_bad, sfx_promote, sfx_win, sfx_gameover;
 
@@ -224,6 +229,11 @@ module top (
         .clear_mask(line_mask), .n(n_clear), .blocked_by_ice(ice_blocking)
     );
 
+    line_clear u_pred_lc(
+        .occupied(occupied | (ghost_fits ? ghost_mask : 64'd0)), .ice(ice),
+        .clear_mask(pred_clear_mask), .n(), .blocked_by_ice()
+    );
+
     wire [63:0] board_clear_mask = (gc_state == 5'd0) ? gc_clear_mask_out : line_mask;
     board_reg u_board(
         .clk(clk), .rst_n(rst_n),
@@ -293,7 +303,10 @@ module top (
         .time_left(quiz_time), .correct(quiz_correct), .wrong(quiz_wrong), .timeout(quiz_timeout)
     );
 
-    game_ctrl u_gc(
+    game_ctrl #(
+        .CLEAR_FX_CYCLES(11_000_000),
+        .CUTSCENE_CYCLES(55_000_000)
+    ) u_gc(
         .clk(clk), .rst_n(rst_n), .tick(tick),
         .pulse_u(eff_u), .pulse_d(eff_d), .pulse_l(eff_l), .pulse_r(eff_r), .pulse_c(eff_c),
         .sel_sw(sw_s1[1:0]), .ans_sw(eff_qans), .start_grade(demo_grade_reg), .demo_jump(demo_jump),
@@ -331,6 +344,9 @@ module top (
         .tray0(gc_tray0), .tray1(gc_tray1), .tray2(gc_tray2),
         .final_grade(gc_final_grade), .check_col(gc_check_col), .check_row(gc_check_row),
         .check_slot(gc_check_slot),
+        .fx_mask(gc_fx_mask), .fx_phase(gc_fx_phase), .cut_mode(gc_cut_mode),
+        .cut_old_grade(gc_cut_old_grade), .cut_new_grade(gc_cut_new_grade),
+        .cut_old_score(gc_cut_old_score), .cut_new_score(gc_cut_new_score),
         .sfx_move(sfx_move), .sfx_place(sfx_place), .sfx_clear(sfx_clear), .sfx_defuse(sfx_defuse),
         .sfx_explode(sfx_explode), .sfx_quiz_ok(sfx_quiz_ok), .sfx_quiz_bad(sfx_quiz_bad),
         .sfx_promote(sfx_promote), .sfx_win(sfx_win), .sfx_gameover(sfx_gameover)
@@ -360,6 +376,10 @@ module top (
         .final_grade(gc_final_grade),
         .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_active(mouse_active), .hid_mode(hid_mode),
         .dragging(gc_dragging), .drag_slot(gc_drag_slot),
+        .pred_clear_mask(pred_clear_mask), .fx_clear_mask(gc_fx_mask),
+        .fx_phase(gc_fx_phase), .cut_mode(gc_cut_mode),
+        .cut_old_grade(gc_cut_old_grade), .cut_new_grade(gc_cut_new_grade),
+        .cut_old_score(gc_cut_old_score), .cut_new_score(gc_cut_new_score),
         .vga_r(VGA_R), .vga_g(VGA_G), .vga_b(VGA_B),
         .hs_out(VGA_HS), .vs_out(VGA_VS)
     );

@@ -29,6 +29,8 @@ module tb_game_full;
     defparam dut.u_in.DEBOUNCE_CYCLES = 4;
     defparam dut.u_tick.TICK_CYCLES = 100;
     defparam dut.u_seg.DIV = 8;
+    defparam dut.u_gc.CLEAR_FX_CYCLES = 32;
+    defparam dut.u_gc.CUTSCENE_CYCLES = 32;
     defparam dut.u_hid.LISTEN_CYCLES = 300;
     defparam dut.u_hid.INHIBIT_CYCLES = 40;
     defparam dut.u_hid.RTS_CYCLES = 12;

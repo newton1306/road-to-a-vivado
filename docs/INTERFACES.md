@@ -100,6 +100,7 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `score[13:0]`, `grade[2:0]`, `move_time[5:0]`, `ice_time[5:0]`, `rot_time[5:0]`
 - in: `qa[3:0]`, `qb[3:0]`, `qop[1:0]`, `qans[3:0]`, `quiz_time[6:0]`, `final_grade[2:0]`
 - in: `mouse_x[9:0]`, `mouse_y[9:0]`, `mouse_active`, `hid_mode[1:0]`, `dragging`, `drag_slot[1:0]`
+- in: `pred_clear_mask[63:0]`, `fx_clear_mask[63:0]`, `fx_phase[4:0]`, `cut_mode[1:0]`, `cut_old_grade[2:0]`, `cut_new_grade[2:0]`, `cut_old_score[13:0]`, `cut_new_score[13:0]`
 - out: `vga_r[3:0]`, `vga_g[3:0]`, `vga_b[3:0]`, `hs_out`, `vs_out` (all registered & pipeline-aligned)
 
 ## bin2bcd (combinational, double dabble)
@@ -115,10 +116,10 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `clk`, `rst_n`, `mute`, `sfx_move`, `sfx_place`, `sfx_clear`, `sfx_defuse`, `sfx_explode`, `sfx_quiz_ok`, `sfx_quiz_bad`, `sfx_promote`, `sfx_win`, `sfx_gameover`
 - out: `aud_pwm`, `aud_sd`
 
-## game_ctrl (main FSM — only writer of game state)
-- 17 states (`[4:0]`): 0=INIT .. 15=WIN, 16=ROTATE.
+## game_ctrl #(CLEAR_FX_CYCLES=16, CUTSCENE_CYCLES=24) (main FSM — only writer of game state)
+- 19 states (`[4:0]`): 0=INIT .. 15=WIN, 16=ROTATE, 17=CLEAR_FX, 18=CUTSCENE.
 - Handles primary mouse drag-and-drop (`mouse_x/y`, `mouse_btn_left`, `mouse_left_press/release`, `mouse_right_press`, `drag_w/h` -> `dragging`, `drag_slot`, `sel_idx`), `demo_jump` override (`SW[15:11]` F..A), quiz mouse submit (`quiz_click_submit`) & abort (`quiz_clear`), plus full `BTNU/D/L/R/C` + `SW[1:0]` support.
-- Handles INIT (2-cycle clear), PLAY, PLACE, CLEAR (defuse+50), BOMB, EXPLODE, QUIZ, HAZARD, LEVEL (win/refill/promote), REFILL, CHECK (192-cycle game-over scan + final_grade latch), TIMEOUT, MELT (reload ice_timer), ROTATE (90 deg CW in Grade A every 40s), START, GAME_OVER, WIN.
+- Handles INIT (2-cycle clear), PLAY, PLACE, CLEAR -> CLEAR_FX (`fx_mask`, `fx_phase` flash+dissolve before `clear_en`), BOMB, EXPLODE, QUIZ -> CUTSCENE (mode 2 `ppeem` demotion smash + floor cut), HAZARD, LEVEL -> CUTSCENE (mode 1 `goose` promotion power beam + `+50` bonus), REFILL, CHECK (192-cycle game-over scan + final_grade latch), TIMEOUT, MELT (reload ice_timer), ROTATE (90 deg CW in Grade A every 40s), START, GAME_OVER, WIN.
 
 ## top
 - in: `CLK100MHZ`, `CPU_RESETN`, `BTNU/D/L/R/C`, `SW[15:0]` (`SW[15:11]`=demo F..A, `SW[10]`=mute, `SW[3:0]`=quiz, `SW[1:0]`=tray backup)
