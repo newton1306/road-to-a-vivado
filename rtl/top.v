@@ -1,5 +1,6 @@
 module top (
     input  wire CLK100MHZ,
+    input  wire CPU_RESETN,
     input  wire BTNU,
     input  wire BTND,
     input  wire BTNL,
@@ -17,7 +18,7 @@ module top (
 );
     wire clk;
     wire locked;
-    wire rst_n = ~SW[15];
+    wire rst_n = CPU_RESETN & ~SW[15];
     wire [3:0] gc_state;
     wire [2:0] gc_cursor_col, gc_cursor_row, gc_check_col, gc_check_row, gc_final_grade;
     wire [1:0] gc_sel_idx, gc_check_slot;
@@ -27,7 +28,7 @@ module top (
     wire gc_score_load_en, gc_score_add_en, gc_score_sub_en, gc_lvl_chk_en, gc_lvl_demote_en;
     wire [13:0] gc_score_load_val, gc_score_add_amt, gc_score_sub_amt;
     wire gc_freeze_trigger, gc_bomb_trigger, gc_bomb_finish, gc_bomb_move_pulse, gc_quiz_start, gc_lfsr_advance;
-    wire gc_move_load, gc_move_en, gc_ice_load, gc_ice_en;
+    wire gc_move_load, gc_move_en, gc_ice_load, gc_ice_en, gc_start_load;
     wire [3:0] gc_tray0, gc_tray1, gc_tray2;
 
     wire [4:0] pulse;
@@ -75,7 +76,7 @@ module top (
 
     level_ctrl u_level(
         .clk(clk), .rst_n(rst_n), .chk_en(gc_lvl_chk_en), .demote_en(gc_lvl_demote_en),
-        .start_grade(SW[14:12]), .score(score),
+        .start_load(gc_start_load), .start_grade(SW[14:12]), .score(score),
         .grade(grade), .floor(floor_score), .move_en(move_en_lvl), .ice_en(ice_en_lvl), .bomb_en(bomb_en_lvl)
     );
 
@@ -169,6 +170,7 @@ module top (
         .bomb_finish(gc_bomb_finish), .bomb_move_pulse(gc_bomb_move_pulse),
         .quiz_start(gc_quiz_start), .lfsr_advance(gc_lfsr_advance),
         .move_load(gc_move_load), .move_en(gc_move_en), .ice_load(gc_ice_load), .ice_en(gc_ice_en),
+        .start_load(gc_start_load),
         .tray0(gc_tray0), .tray1(gc_tray1), .tray2(gc_tray2),
         .final_grade(gc_final_grade), .check_col(gc_check_col), .check_row(gc_check_row),
         .check_slot(gc_check_slot)

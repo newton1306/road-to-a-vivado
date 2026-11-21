@@ -17,7 +17,7 @@ module tb_game_ctrl;
     wire [1:0] sel_idx, check_slot;
     wire place_en, clear_en, melt_en, ice_set_en, explode_en, score_load_en, score_add_en, score_sub_en;
     wire lvl_chk_en, lvl_demote_en, freeze_trigger, bomb_trigger, bomb_finish, bomb_move_pulse;
-    wire quiz_start, lfsr_advance, move_load, move_en, ice_load, ice_en;
+    wire quiz_start, lfsr_advance, move_load, move_en, ice_load, ice_en, start_load;
     wire [63:0] clear_mask_out;
     wire [13:0] score_load_val, score_add_amt, score_sub_amt;
     wire [3:0] tray0, tray1, tray2;
@@ -40,6 +40,7 @@ module tb_game_ctrl;
         .freeze_trigger(freeze_trigger), .bomb_trigger(bomb_trigger), .bomb_finish(bomb_finish),
         .bomb_move_pulse(bomb_move_pulse), .quiz_start(quiz_start), .lfsr_advance(lfsr_advance),
         .move_load(move_load), .move_en(move_en), .ice_load(ice_load), .ice_en(ice_en),
+        .start_load(start_load),
         .tray0(tray0), .tray1(tray1), .tray2(tray2), .final_grade(final_grade),
         .check_col(check_col), .check_row(check_row), .check_slot(check_slot));
     always #5 clk = ~clk;
@@ -51,9 +52,16 @@ module tb_game_ctrl;
     end endtask
     initial begin
         rst_n = 0; repeat (2) @(posedge clk); #1; rst_n = 1;
+        if (state !== 4'd13) fail = 1;
+        step;
+        if (!start_load) fail = 1;
+        if (state !== 4'd13) fail = 1;
+        pc = 1; step; pc = 0;
         if (state !== 4'd0) fail = 1;
         step;
  if (!clear_en || !score_load_en || score_load_val !== 14'd0) fail = 1;
+        if (start_load) fail = 1;
+        step;
         wait_state(4'd1);
         pu = 1; step; pu = 0;
         if (cursor_row !== 3'd0) fail = 1;

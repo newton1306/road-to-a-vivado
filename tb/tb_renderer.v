@@ -32,12 +32,17 @@ module tb_renderer;
     task step; begin @(posedge clk); #1; end endtask
     initial begin
         rst_n = 0; repeat (2) @(posedge clk); #1; rst_n = 1;
-        x = 10'd10; y = 10'd200; video_on = 1; step;
-        if (vr !== 4'hc || vg !== 4'hc || vb !== 4'hc) fail = 1;
+        screen = 4'd1; sel_sw = 2'd3;
+        x = 10'd10; y = 10'd300; video_on = 1; step;
+        if (vr !== 4'hf || vg !== 4'he || vb !== 4'hd) fail = 1;
         occupied = 64'h1; color[2:0] = 3'd2; x = 10'd200; y = 10'd70; step;
-        if (vr !== 4'hf) fail = 1;
+        if (vr !== 4'he || vg !== 4'h5 || vb !== 4'h4) fail = 1;
         ice = 64'h1; step;
-        if (vr !== 4'h6 || vg !== 4'hc) fail = 1;
+        if (vr !== 4'h9 || vg !== 4'hd || vb !== 4'hf) fail = 1;
+        screen = 4'd13; x = 10'd248; y = 10'd140; step;
+        if (vr !== 4'hf || vg !== 4'hf || vb !== 4'hf) fail = 1;
+        x = 10'd240; step;
+        if (vr !== 4'h2 || vg !== 4'h4 || vb !== 4'h6) fail = 1;
         if (fail) $display("FAIL renderer"); else $display("PASS renderer");
         $finish;
     end

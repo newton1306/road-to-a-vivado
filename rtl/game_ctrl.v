@@ -59,6 +59,7 @@ module game_ctrl (
     output reg  move_en,
     output reg  ice_load,
     output reg  ice_en,
+    output reg  start_load,
     output reg  [3:0] tray0,
     output reg  [3:0] tray1,
     output reg  [3:0] tray2,
@@ -70,15 +71,17 @@ module game_ctrl (
     localparam [3:0] S_INIT = 4'd0, S_PLAY = 4'd1, S_PLACE = 4'd2, S_CLEAR = 4'd3;
     localparam [3:0] S_BOMB = 4'd4, S_EXPLODE = 4'd5, S_QUIZ = 4'd6, S_HAZARD = 4'd7;
     localparam [3:0] S_LEVEL = 4'd8, S_REFILL = 4'd9, S_CHECK = 4'd10, S_TIMEOUT = 4'd11;
-    localparam [3:0] S_MELT = 4'd12, S_ROTATE = 4'd13, S_GAMEOVER = 4'd14, S_WIN = 4'd15;
+    localparam [3:0] S_MELT = 4'd12, S_START = 4'd13, S_GAMEOVER = 4'd14, S_WIN = 4'd15;
 
     reg [7:0] check_cnt;
+    reg init_done;
     reg [5:0] move_count;
     reg [5:0] bombs_since;
     integer i;
     reg [13:0] pop;
     reg [13:0] line_pts;
     reg sel_none;
+    reg sel_used;
     reg [3:0] sel_shape;
 
     function [13:0] floor_of; input [2:0] g;
@@ -112,6 +115,7 @@ module game_ctrl (
         line_pts = 14'd0;
         line_pts = {9'd0, n_clear} * {9'd0, n_clear} * 14'd10;
         sel_none = (sel_sw == 2'd3);
+        sel_used = sel_none ? 1'b1 : slot_used[sel_sw];
         sel_idx = sel_sw;
         sel_shape = (sel_sw == 2'd0) ? tray0 : (sel_sw == 2'd1) ? tray1 : (sel_sw == 2'd2) ? tray2 : 4'd0;
         check_slot = check_cnt[7:6];
@@ -121,7 +125,8 @@ module game_ctrl (
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            state <= S_INIT;
+            state <= S_START;
+            init_done <= 1'b0;
             cursor_col <= 3'd0; cursor_row <= 3'd0;
             slot_used <= 3'd0; check_cnt <= 8'd0;
             move_count <= 6'd0; bombs_since <= 6'd0;
@@ -134,6 +139,7 @@ module game_ctrl (
             freeze_trigger <= 0; bomb_trigger <= 0; bomb_finish <= 0;
             bomb_move_pulse <= 0; quiz_start <= 0; lfsr_advance <= 0;
             move_load <= 0; move_en <= 0; ice_load <= 0; ice_en <= 0;
+            start_load <= 0;
             tray0 <= 4'd0; tray1 <= 4'd1; tray2 <= 4'd2;
             final_grade <= 3'd0; place_color <= 3'd0;
         end else begin
@@ -146,27 +152,37 @@ module game_ctrl (
             freeze_trigger <= 0; bomb_trigger <= 0; bomb_finish <= 0;
             bomb_move_pulse <= 0; quiz_start <= 0; lfsr_advance <= 0;
             move_load <= 0; ice_load <= 0;
+            start_load <= 0;
             move_en <= (state == S_PLAY) && (grade >= 3'd1);
             ice_en <= (state == S_PLAY) && (grade == 3'd1 || grade == 3'd3 || grade == 3'd4);
             case (state)
+                S_START: begin
+                    start_load <= 1;
+                    if (pulse_c) state <= S_INIT;
+                end
                 S_INIT: begin
-                    clear_en <= 1; clear_mask_out <= 64'hffffffffffffffff;
-                    score_load_en <= 1; score_load_val <= floor_of(start_grade);
-                    slot_used <= 3'd0; check_cnt <= 8'd0;
-                    move_count <= 6'd0; bombs_since <= 6'd0;
-                    cursor_col <= 3'd0; cursor_row <= 3'd0;
-                    tray0 <= rand[3:0]; tray1 <= rand[7:4]; tray2 <= rand[11:8];
-                    lfsr_advance <= 1;
-                    final_grade <= start_grade;
-                    move_load <= 1; ice_load <= 1;
-                    state <= S_CHECK;
+                    if (!init_done) begin
+                        clear_en <= 1; clear_mask_out <= 64'hffffffffffffffff;
+                        score_load_en <= 1; score_load_val <= floor_of(start_grade);
+                        slot_used <= 3'd0; check_cnt <= 8'd0;
+                        move_count <= 6'd0; bombs_since <= 6'd0;
+                        cursor_col <= 3'd0; cursor_row <= 3'd0;
+                        tray0 <= rand[3:0]; tray1 <= rand[7:4]; tray2 <= rand[11:8];
+                        lfsr_advance <= 1;
+                        final_grade <= start_grade;
+                        move_load <= 1; ice_load <= 1;
+                        init_done <= 1'b1;
+                    end else begin
+                        init_done <= 1'b0;
+                        state <= S_CHECK;
+                    end
                 end
                 S_PLAY: begin
                     if (pulse_u && cursor_row > 3'd0) cursor_row <= cursor_row - 3'd1;
                     if (pulse_d && cursor_row < 3'd7) cursor_row <= cursor_row + 3'd1;
                     if (pulse_l && cursor_col > 3'd0) cursor_col <= cursor_col - 3'd1;
                     if (pulse_r && cursor_col < 3'd7) cursor_col <= cursor_col + 3'd1;
-                    if (pulse_c && !sel_none && ghost_fits) begin
+                    if (pulse_c && !sel_none && !sel_used && ghost_fits) begin
                         state <= S_PLACE;
                     end else if (move_zero && grade >= 3'd1) begin
                         state <= S_TIMEOUT;
@@ -256,13 +272,10 @@ module game_ctrl (
                     melt_en <= 1;
                     state <= S_CLEAR;
                 end
-                S_ROTATE: begin
-                    state <= S_CHECK;
-                end
                 S_GAMEOVER, S_WIN: begin
-                    if (pulse_c) state <= S_INIT;
+                    if (pulse_c) state <= S_START;
                 end
-                default: state <= S_INIT;
+                default: state <= S_START;
             endcase
         end
     end

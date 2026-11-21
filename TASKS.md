@@ -40,6 +40,13 @@ FLASH-FIRST order. Status: [ ] todo, [~] in progress/blocked, [x] done+PASS.
 - [x] tb/tb_game_full.v (full game F→D→C→B→A→WIN, bomb right+wrong, ice melt, GAME_OVER, fast ticks)
 - [x] README.md
 
+## Post-M5 START/reset/UI (tag flash-m6) — DONE
+- [x] START screen (state 13) + grade relatch — game_ctrl, level_ctrl, renderer, text_layer
+- [x] board clears on restart (2-cycle INIT) — game_ctrl, top, tb_game_full scenario 7
+- [x] CPU_RESETN (C12) + SW[15] reset — top, constraints/nexys_a7.xdc, tb_top
+- [x] generated big text + renderer overhaul — rtl/head_text.v, scripts/gen_head_text.py, scripts/gen_text_layer.py, tb_head_text, tb_renderer
+- [x] suite 24/24, Vivado build, SRAM flash (verified THIS session)
+
 ## M6 stretch (only if all above PASS) — NOT STARTED
 - [ ] rotate90 — rtl/rotate90.v, tb/tb_rotate90.v
 - [ ] LD16 warning LED, PWM audio

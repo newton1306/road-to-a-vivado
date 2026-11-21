@@ -3,6 +3,7 @@ module level_ctrl (
     input  wire rst_n,
     input  wire chk_en,
     input  wire demote_en,
+    input  wire start_load,
     input  wire [2:0] start_grade,
     input  wire [13:0] score,
     output reg  [2:0] grade,
@@ -13,6 +14,8 @@ module level_ctrl (
 );
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            grade <= start_grade;
+        end else if (start_load) begin
             grade <= start_grade;
         end else if (demote_en) begin
             grade <= (grade > 3'd0) ? grade - 3'd1 : 3'd0;
