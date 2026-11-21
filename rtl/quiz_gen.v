@@ -16,14 +16,12 @@ module quiz_gen #(parameter QUIZ_SEC = 15) (
     output reg  wrong,
     output reg  timeout
 );
-    wire [3:0] na, nb, nres;
-    wire [1:0] nop;
-    assign na = rand[3:0];
-    assign nb = rand[7:4];
-    assign nop = rand[9:8];
-    assign nres = (nop == 2'd0) ? (na & nb) :
-                  (nop == 2'd1) ? (na | nb) :
-                  (nop == 2'd2) ? (na ^ nb) : (na + nb);
+    wire [3:0] na = rand[3:0];
+    wire [3:0] nb = rand[7:4];
+    wire [1:0] nop = rand[9:8];
+    wire [3:0] nres = (nop == 2'd0) ? (na & nb) :
+                      (nop == 2'd1) ? (na | nb) :
+                      (nop == 2'd2) ? (na ^ nb) : (na + nb);
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -45,7 +43,7 @@ module quiz_gen #(parameter QUIZ_SEC = 15) (
                     else wrong <= 1'b1;
                     active <= 1'b0;
                 end else if (tick) begin
-                    if (time_left <= 7'd2) begin
+                    if (time_left <= 7'd1) begin
                         time_left <= 7'd0;
                         timeout <= 1'b1;
                         active <= 1'b0;

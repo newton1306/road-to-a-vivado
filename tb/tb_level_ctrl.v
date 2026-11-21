@@ -12,7 +12,9 @@ module tb_level_ctrl;
     always #5 clk = ~clk;
     task step; begin @(posedge clk); #1; end endtask
     initial begin
-        rst_n = 0; start_grade = 3'd2; #1; repeat (2) @(posedge clk); #1; rst_n = 1;
+        rst_n = 0; start_grade = 3'd2; #1; repeat (2) @(negedge clk); rst_n = 1;
+        if (grade !== 3'd0) fail = 1;
+        start_load = 1; @(posedge clk); #1; @(negedge clk); start_load = 0;
         if (grade !== 3'd2 || floor !== 14'd400 || !move_en || !bomb_en || ice_en) fail = 1;
 
         start_grade = 3'd0; start_load = 1; step; start_load = 0;

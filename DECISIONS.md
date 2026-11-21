@@ -67,3 +67,21 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
 - User then asked to publish to GitHub for other agents. DECIDED: private repo `newton1306/road-to-a-vivado`, branch `main`, tags `v1.0.0`/`vv1.0.0` + `flash-m*`, and a GitHub Release `v1.0.0`. Reason: private by default (no public exposure without asking); name matches the project without spaces/parens; agent context files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursor, .github) are already tracked so other agents can continue.
 - Repo hygiene for the published release: stop tracking Vivado-generated `.Xil/top_propImpl.xdc` and `clockInfo.txt` (now gitignored); README refreshed to the current 24-tb / START / CPU-reset / WNS=8.316ns state.
 
+
+## 2026-11-21 — Windows Vivado 2024.2 full revision, Block Blast visual overhaul, bug fixes, and stretch goals
+- **Critical hardware bugs fixed:**
+  - `game_ctrl.v` 1-cycle stale-read race: `place_en`, `clear_en`, `melt_en`, `explode_en`, `rotate_en`, `lvl_demote_en` were registered outputs consumed by the very next state before `board_reg`/`level_ctrl` latched them (so line clear awarded 0 pts and missed defuse). Fixed with explicit 2-cycle `sub` handshakes across `INIT/PLACE/CLEAR/EXPLODE/QUIZ/HAZARD/LEVEL/MELT/ROTATE`.
+  - `bomb_ctrl.v`: `exp_r` pulsed during `S_CLEAR` and cleared before `S_BOMB`, so bombs never exploded in hardware; and `move_pulse` fired before `line_clear`, breaking last-move defuse. Made `exploded` combinational (`active && count==0 && !defused`) until `finish`, and added `found` full-board guard + `rotate_en` CW position update.
+  - `game_ctrl.v` `S_MELT` infinite loop: `ice_en` ran even with `|ice==0` and `S_MELT` never reloaded `ice_timer`. Fixed: `ice_en` only active when `has_ice`, `S_MELT` reloads `ice_load` and transitions after `melt_en` commits.
+  - `game_ctrl.v` `final_grade` on `GAME_OVER`: latched `final_grade <= grade` when `check_cnt >= 192` (previously stuck on `start_grade`).
+  - `quiz_gen.v`: fixed off-by-one timeout (`time_left <= 7'd1` for full 15s).
+  - `seg7_driver.v` + `top.v`: fixed reversed `AN[7:0]` digit order (AN7..6 move timer, AN5 grade, AN4 bomb, AN3..0 score) and raised `DIV` from `16` (1.56 MHz ghosting) to `25000` (1 kHz clean scan).
+  - `clk_gen.v` + `top.v`: replaced `/4` divider in synthesis with real `MMCME2_BASE` + `BUFG` kept locked across resets; 3-FF reset sync on `clk25`; 2-FF sync on `SW[15:0]`; free-running `lfsr16` during `START`/`PLAY`.
+  - `input_conditioner.v`: replaced immediate edge flip with true `DEBOUNCE_CYCLES` stability counter.
+  - `level_ctrl.v`: clamped `start_grade <= 4` and reset `grade` to constant `3'd0` on async `!rst_n` (eliminated 3 `LDC` latches; `START` state synchronously loads `safe_start`).
+  - `freeze_ctrl.v`: converted 64-step unrolled combinational adder loop (which caused 272 logic levels / `-126.4 ns` WNS) into a 64-clock TDM sequential micro-FSM (`done` handshake).
+- **Block Blast visual overhaul & BRAM pipeline:**
+  - Replaced `text_layer.v`/`head_text.v` giant combinational muxes with `scripts/gen_assets.py` -> `rtl/ui_text_rom.mem` + `rtl/sprite_rom.mem` (BRAM-inferred) + upgraded bold `6x11` `rtl/font_rom.v` + 2-stage pipelined `rtl/renderer.v` (`vga_r/g/b, hs_out, vs_out`).
+  - Added 3D beveled jewel tiles, centered tray shapes (`shape_rom` `width`/`height`), frosted ice overlay preserving block colors, bomb sprite with centered countdown digit, visual `SW[3:0]` quiz switches, `ICE HOLDS LINE!` / `ROTATE IN Xs!` alerts, Professor + Trophy WIN screen, and decorative START blocks.
+- **Stretch goals implemented:** Grade A 90-degree CW board/ice/bomb rotation every 40s (`S_ROTATE`, 3s warning), `LED16_R` bomb warning (`<= 2` moves), and `audio_sfx.v` PWM mono SFX (`AUD_PWM`/`AUD_SD`, mute on `SW[11]`).
+- **Tooling note:** Parentheses in workspace folder `(GAME) Road to A` break Xilinx `.bat` wrappers when `PWD` matches it, so `scripts/run_xsim_tests.ps1` runs from `D:\vivado_tmp\road_sim` with `TEMP/TMP` on `D:\vivado_tmp`.

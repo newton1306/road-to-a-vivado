@@ -3,13 +3,17 @@ module renderer (
     input  wire rst_n,
     input  wire [9:0] x,
     input  wire [9:0] y,
+    input  wire hs_in,
+    input  wire vs_in,
     input  wire video_on,
-    input  wire [3:0] screen,
+    input  wire [4:0] screen,
+    input  wire [5:0] anim_cnt,
     input  wire [63:0] occupied,
     input  wire [191:0] color,
     input  wire [63:0] ice,
     input  wire [63:0] ghost_mask,
     input  wire ghost_fits,
+    input  wire ice_blocking,
     input  wire bomb_active,
     input  wire [5:0] bomb_pos,
     input  wire [3:0] bomb_count,
@@ -23,10 +27,17 @@ module renderer (
     input  wire [2:0] tray_color0,
     input  wire [2:0] tray_color1,
     input  wire [2:0] tray_color2,
+    input  wire [2:0] tray_w0,
+    input  wire [2:0] tray_w1,
+    input  wire [2:0] tray_w2,
+    input  wire [2:0] tray_h0,
+    input  wire [2:0] tray_h1,
+    input  wire [2:0] tray_h2,
     input  wire [13:0] score,
     input  wire [2:0] grade,
     input  wire [5:0] move_time,
     input  wire [5:0] ice_time,
+    input  wire [5:0] rot_time,
     input  wire [3:0] qa,
     input  wire [3:0] qb,
     input  wire [1:0] qop,
@@ -35,71 +46,249 @@ module renderer (
     input  wire [2:0] final_grade,
     output reg  [3:0] vga_r,
     output reg  [3:0] vga_g,
-    output reg  [3:0] vga_b
+    output reg  [3:0] vga_b,
+    output reg  hs_out,
+    output reg  vs_out
 );
-    wire [6:0] cc = x[9:3];
-    wire [4:0] cr = y[8:4];
-    wire [2:0] px = x[2:0];
-    wire [3:0] py = y[3:0];
+    // Screen group mapping: 0=PLAY, 1=START, 2=QUIZ, 3=OVER, 4=WIN
+    wire [2:0] scr_grp_w = (screen == 5'd13) ? 3'd1 :
+                           (screen == 5'd6)  ? 3'd2 :
+                           (screen == 5'd14) ? 3'd3 :
+                           (screen == 5'd15) ? 3'd4 : 3'd0;
 
-    wire play = (screen != 4'd6) && (screen != 4'd13) &&
-                (screen != 4'd14) && (screen != 4'd15);
-    wire sel_none = (sel_sw == 2'd3);
-    wire sel_used = sel_none ? 1'b1 : slot_used[sel_sw];
+    // -----------------------------------------------------------------------
+    // BRAM ROMs (Stage 0 -> Stage 1 synchronous read)
+    // -----------------------------------------------------------------------
+    (* rom_style = "block" *) reg [7:0] ui_text_rom [0:16383];
+    (* rom_style = "block" *) reg [3:0] sprite_rom  [0:4095];
+    initial begin
+        $readmemh("ui_text_rom.mem", ui_text_rom);
+        $readmemh("sprite_rom.mem", sprite_rom);
+    end
 
-    function [11:0] pal; input [2:0] c;
+    // Stage 0 address computation
+    wire [6:0] cc0 = x[9:3];
+    wire [4:0] cr0 = y[8:4];
+    wire [13:0] scr_base0 = (scr_grp_w == 3'd0) ? 14'd0 :
+                            (scr_grp_w == 3'd1) ? 14'd2400 :
+                            (scr_grp_w == 3'd2) ? 14'd4800 :
+                            (scr_grp_w == 3'd3) ? 14'd7200 : 14'd9600;
+    wire [13:0] text_addr0 = scr_base0 + ({9'd0, cr0} << 6) + ({9'd0, cr0} << 4) + {7'd0, cc0};
+
+    // Sprite address mux (Stage 0)
+    wire in_board0 = (x >= 10'd192 && x < 10'd448 && y >= 10'd64 && y < 10'd320);
+    wire [2:0] bcol0 = x[9:5] - 3'd6;
+    wire [2:0] brow0 = y[9:5] - 3'd2;
+    wire [5:0] cell_id0 = {brow0, bcol0};
+    wire [4:0] cx0 = x[4:0];
+    wire [4:0] cy0 = y[4:0];
+    wire in_bbomb0 = (scr_grp_w == 3'd0) && in_board0 && bomb_active && (cell_id0 == bomb_pos) &&
+                     (cx0 >= 5'd4 && cx0 < 5'd28 && cy0 >= 5'd4 && cy0 < 5'd28);
+
+    wire in_trophy_top0 = (scr_grp_w == 3'd0) && (x >= 10'd16 && x < 10'd40 && y >= 10'd14 && y < 10'd38);
+    wire in_prof_top0   = (scr_grp_w == 3'd0) && (x >= 10'd546 && x < 10'd570 && y >= 10'd14 && y < 10'd38);
+    wire in_leg_ice0    = (scr_grp_w == 3'd0) && (x >= 10'd476 && x < 10'd492 && y >= 10'd88 && y < 10'd104);
+    wire in_leg_bomb0   = (scr_grp_w == 3'd0) && (x >= 10'd472 && x < 10'd496 && y >= 10'd128 && y < 10'd152);
+    wire in_blast_quiz0 = (scr_grp_w == 3'd2) && (y >= 10'd94 && y < 10'd118) &&
+                          ((x >= 10'd120 && x < 10'd144) || (x >= 10'd496 && x < 10'd520));
+    wire in_prof_win0   = (scr_grp_w == 3'd4) && (x >= 10'd132 && x < 10'd196 && y >= 10'd196 && y < 10'd260);
+    wire in_trophy_win0 = (scr_grp_w == 3'd4) && (x >= 10'd452 && x < 10'd500 && y >= 10'd204 && y < 10'd252);
+
+    reg [11:0] spr_addr0;
+    reg spr_active0;
+    wire [9:0] sx_tt = x - 10'd16,  sy_tt = y - 10'd14;
+    wire [9:0] sx_pt = x - 10'd546, sy_pt = y - 10'd14;
+    wire [9:0] sx_li = x - 10'd476, sy_li = y - 10'd88;
+    wire [9:0] sx_lb = x - 10'd472, sy_lb = y - 10'd128;
+    wire [9:0] sx_bq = (x < 10'd320) ? (x - 10'd120) : (x - 10'd496), sy_bq = y - 10'd94;
+    wire [9:0] sx_pw = (x - 10'd132) >> 1, sy_pw = (y - 10'd196) >> 1;
+    wire [9:0] sx_tw = (x - 10'd452) >> 1, sy_tw = (y - 10'd204) >> 1;
+    wire [4:0] bx_bb = cx0 - 5'd4, by_bb = cy0 - 5'd4;
+
+    always @(*) begin
+        spr_addr0 = 12'd0;
+        spr_active0 = 1'b0;
+        if (in_bbomb0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h640 + ({7'd0, by_bb} << 4) + ({7'd0, by_bb} << 3) + {7'd0, bx_bb};
+        end else if (in_trophy_top0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h880 + (sy_tt[4:0] * 12'd24) + {7'd0, sx_tt[4:0]};
+        end else if (in_prof_top0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h400 + (sy_pt[4:0] * 12'd24) + {7'd0, sx_pt[4:0]};
+        end else if (in_leg_ice0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'hAC0 + ({8'd0, sy_li[3:0]} << 4) + {8'd0, sx_li[3:0]};
+        end else if (in_leg_bomb0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h640 + (sy_lb[4:0] * 12'd24) + {7'd0, sx_lb[4:0]};
+        end else if (in_blast_quiz0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'hBC0 + (sy_bq[4:0] * 12'd24) + {7'd0, sx_bq[4:0]};
+        end else if (in_prof_win0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h000 + ({7'd0, sy_pw[4:0]} << 5) + {7'd0, sx_pw[4:0]};
+        end else if (in_trophy_win0) begin
+            spr_active0 = 1'b1;
+            spr_addr0 = 12'h880 + (sy_tw[4:0] * 12'd24) + {7'd0, sx_tw[4:0]};
+        end
+    end
+
+    // Stage 1 Registers
+    reg [9:0] x1, y1;
+    reg hs1, vs1, von1;
+    reg [2:0] scr1;
+    reg [7:0] static_ch1;
+    reg [3:0] spr_idx1;
+    reg spr_active1;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            x1 <= 10'd0; y1 <= 10'd0;
+            hs1 <= 1'b1; vs1 <= 1'b1; von1 <= 1'b0;
+            scr1 <= 3'd1;
+            static_ch1 <= 8'h20;
+            spr_idx1 <= 4'd0;
+            spr_active1 <= 1'b0;
+        end else begin
+            x1 <= x; y1 <= y;
+            hs1 <= hs_in; vs1 <= vs_in; von1 <= video_on;
+            scr1 <= scr_grp_w;
+            static_ch1 <= ui_text_rom[text_addr0];
+            spr_idx1 <= sprite_rom[spr_addr0];
+            spr_active1 <= spr_active0;
+        end
+    end
+
+    // -----------------------------------------------------------------------
+    // Helper Functions (Zero-multiplier chamfer rounded boxes & 3D Block Blast shader)
+    // -----------------------------------------------------------------------
+    function in_rbox;
+        input [9:0] px, py, x0, y0, x1b, y1b;
+        input [3:0] r;
+        reg [9:0] dx, dy;
         begin
-            case (c)
-                3'd0: pal = 12'h000;
-                3'd1: pal = 12'h4c8;
-                3'd2: pal = 12'he54;
-                3'd3: pal = 12'h9df;
-                3'd4: pal = 12'hfa4;
-                3'd5: pal = 12'hd8e;
-                3'd6: pal = 12'h37c;
-                3'd7: pal = 12'hfe4;
-                default: pal = 12'h000;
+            in_rbox = 1'b0;
+            if (px >= x0 && px <= x1b && py >= y0 && py <= y1b) begin
+                dx = ((px - x0) < (x1b - px)) ? (px - x0) : (x1b - px);
+                dy = ((py - y0) < (y1b - py)) ? (py - y0) : (y1b - py);
+                if ((dx + dy) >= {6'd0, r})
+                    in_rbox = 1'b1;
+            end
+        end
+    endfunction
+
+    function in_rbox_edge;
+        input [9:0] px, py, x0, y0, x1b, y1b;
+        input [3:0] r;
+        input [2:0] w;
+        reg [9:0] dx, dy;
+        begin
+            in_rbox_edge = 1'b0;
+            if (px >= x0 && px <= x1b && py >= y0 && py <= y1b) begin
+                dx = ((px - x0) < (x1b - px)) ? (px - x0) : (x1b - px);
+                dy = ((py - y0) < (y1b - py)) ? (py - y0) : (y1b - py);
+                if ((dx + dy) >= {6'd0, r}) begin
+                    if (dx < {7'd0, w} || dy < {7'd0, w} || (dx + dy) < ({6'd0, r} + {7'd0, w}))
+                        in_rbox_edge = 1'b1;
+                end
+            end
+        end
+    endfunction
+
+    function [11:0] spr_pal; input [3:0] idx;
+        begin
+            case (idx)
+                4'd1:  spr_pal = 12'h112;
+                4'd2:  spr_pal = 12'h235;
+                4'd3:  spr_pal = 12'h569;
+                4'd4:  spr_pal = 12'hfc9;
+                4'd5:  spr_pal = 12'hd96;
+                4'd6:  spr_pal = 12'hfff;
+                4'd7:  spr_pal = 12'hbce;
+                4'd8:  spr_pal = 12'hfd2;
+                4'd9:  spr_pal = 12'hc80;
+                4'd10: spr_pal = 12'hf34;
+                4'd11: spr_pal = 12'h912;
+                4'd12: spr_pal = 12'hf72;
+                4'd13: spr_pal = 12'h7ef;
+                4'd14: spr_pal = 12'h3af;
+                4'd15: spr_pal = 12'h3e8;
+                default: spr_pal = 12'h000;
             endcase
         end
     endfunction
 
-    function [11:0] light; input [11:0] c;
-        reg [3:0] r, g, b;
+    // Vibrant Block Blast jewel colors
+    function [11:0] bb_base; input [2:0] c;
         begin
-            r = c[11:8] + 4'd2; if (r > 4'd15) r = 4'd15;
-            g = c[7:4]  + 4'd2; if (g > 4'd15) g = 4'd15;
-            b = c[3:0]  + 4'd2; if (b > 4'd15) b = 4'd15;
-            light = {r, g, b};
+            case (c)
+                3'd1: bb_base = 12'h2c7; // Emerald
+                3'd2: bb_base = 12'he34; // Ruby
+                3'd3: bb_base = 12'h2be; // Cyan
+                3'd4: bb_base = 12'hf72; // Sunset Orange
+                3'd5: bb_base = 12'hc4d; // Magenta
+                3'd6: bb_base = 12'h37f; // Royal Blue
+                3'd7: bb_base = 12'hfc1; // Gold
+                default: bb_base = 12'h124;
+            endcase
         end
     endfunction
 
-    function [11:0] dark; input [11:0] c;
-        reg [3:0] r, g, b;
+    function [11:0] bb_light; input [2:0] c;
         begin
-            r = (c[11:8] > 4'd2) ? c[11:8] - 4'd2 : 4'd0;
-            g = (c[7:4]  > 4'd2) ? c[7:4]  - 4'd2 : 4'd0;
-            b = (c[3:0]  > 4'd2) ? c[3:0]  - 4'd2 : 4'd0;
-            dark = {r, g, b};
+            case (c)
+                3'd1: bb_light = 12'h6fb;
+                3'd2: bb_light = 12'hf78;
+                3'd3: bb_light = 12'h7ef;
+                3'd4: bb_light = 12'hfb6;
+                3'd5: bb_light = 12'hf8f;
+                3'd6: bb_light = 12'h7af;
+                3'd7: bb_light = 12'hff6;
+                default: bb_light = 12'h236;
+            endcase
         end
     endfunction
 
-    function corner_cut;
-        input [9:0] px, py, x0, y0, x1, y1;
-        input [3:0] rad;
-        reg [9:0] dx, dy, tx, ty, rr2;
+    function [11:0] bb_dark; input [2:0] c;
         begin
-            corner_cut = 1'b0;
-            if (px >= x0 && px <= x1 && py >= y0 && py <= y1) begin
-                dx = ((px - x0) < (x1 - px)) ? (px - x0) : (x1 - px);
-                dy = ((py - y0) < (y1 - py)) ? (py - y0) : (y1 - py);
-                if (dx < {6'd0, rad} && dy < {6'd0, rad}) begin
-                    tx = {6'd0, rad} - {6'd0, dx[3:0]};
-                    ty = {6'd0, rad} - {6'd0, dy[3:0]};
-                    rr2 = {6'd0, rad} * {6'd0, rad};
-                    if ((tx * tx + ty * ty) > rr2)
-                        corner_cut = 1'b1;
-                end
-            end
+            case (c)
+                3'd1: bb_dark = 12'h174;
+                3'd2: bb_dark = 12'h912;
+                3'd3: bb_dark = 12'h169;
+                3'd4: bb_dark = 12'ha30;
+                3'd5: bb_dark = 12'h718;
+                3'd6: bb_dark = 12'h13a;
+                3'd7: bb_dark = 12'hb70;
+                default: bb_dark = 12'h013;
+            endcase
+        end
+    endfunction
+
+    // 3D beveled tile shader (for 32x32, 20x20, or 16x16 tiles)
+    function [11:0] bb_tile;
+        input [2:0] c;
+        input [4:0] lx, ly;
+        input [5:0] sz;
+        input [2:0] bev;
+        reg [5:0] lx6, ly6, invx, invy;
+        begin
+            lx6 = {1'b0, lx};
+            ly6 = {1'b0, ly};
+            invx = (sz - 6'd1) - lx6;
+            invy = (sz - 6'd1) - ly6;
+            if (lx6 == 6'd0 || ly6 == 6'd0 || lx6 == (sz - 6'd1) || ly6 == (sz - 6'd1))
+                bb_tile = 12'h012;
+            else if ((ly6 < {3'd0, bev} && lx6 <= invy) || (lx6 < {3'd0, bev} && ly6 < invx))
+                bb_tile = bb_light(c);
+            else if (ly6 >= (sz - {3'd0, bev}) || lx6 >= (sz - {3'd0, bev}))
+                bb_tile = bb_dark(c);
+            else if (lx6 >= {3'd0, bev} + 6'd1 && lx6 <= {3'd0, bev} + 6'd2 &&
+                     ly6 >= {3'd0, bev} + 6'd1 && ly6 <= {3'd0, bev} + 6'd2)
+                bb_tile = 12'hfff;
+            else
+                bb_tile = bb_base(c);
         end
     endfunction
 
@@ -114,319 +303,735 @@ module renderer (
         end
     endfunction
 
-    wire [7:0] tch;
-    text_layer u_text (
-        .screen(screen), .cc(cc), .cr(cr), .score(score), .grade(grade),
-        .move_time(move_time), .bomb_count(bomb_count), .ice_time(ice_time),
-        .qa(qa), .qb(qb), .qop(qop), .qans(qans), .quiz_time(quiz_time),
-        .final_grade(final_grade), .sel_sw(sel_sw), .slot_used(slot_used), .ch(tch)
-    );
+    function [7:0] adig; input [3:0] d;
+        begin adig = (d < 4'd10) ? {4'h3, d} : 8'h3F; end
+    endfunction
+
+    function [7:0] gletter; input [2:0] g;
+        begin
+            case (g)
+                3'd0: gletter = 8'h46; 3'd1: gletter = 8'h44;
+                3'd2: gletter = 8'h43; 3'd3: gletter = 8'h42; 3'd4: gletter = 8'h41;
+                default: gletter = 8'h3F;
+            endcase
+        end
+    endfunction
+
+    // -----------------------------------------------------------------------
+    // Stage 1 BCD & Text Layer Overrides
+    // -----------------------------------------------------------------------
+    wire [3:0] sth, shu, ste, son;
+    wire [3:0] mte, mon, ite, ion, rte, ron, qte, qon, bon;
+    wire [3:0] nth, nhu, nte, non;
+    bin2bcd u_score(.bin(score), .th(sth), .hu(shu), .te(ste), .on(son));
+    bin2bcd u_move (.bin({8'd0, move_time}), .th(), .hu(), .te(mte), .on(mon));
+    bin2bcd u_ice  (.bin({8'd0, ice_time}), .th(), .hu(), .te(ite), .on(ion));
+    bin2bcd u_rot  (.bin({8'd0, rot_time}), .th(), .hu(), .te(rte), .on(ron));
+    bin2bcd u_quiz (.bin({7'd0, quiz_time}), .th(), .hu(), .te(qte), .on(qon));
+    bin2bcd u_bomb (.bin({10'd0, bomb_count}), .th(), .hu(), .te(), .on(bon));
+    wire [13:0] next_th = (grade == 3'd0) ? 14'd150 :
+                          (grade == 3'd1) ? 14'd400 :
+                          (grade == 3'd2) ? 14'd750 : 14'd1200;
+    bin2bcd u_next (.bin(next_th), .th(nth), .hu(nhu), .te(nte), .on(non));
+
+    wire [6:0] cc1 = x1[9:3];
+    wire [4:0] cr1 = y1[8:4];
+    wire [2:0] px1 = x1[2:0];
+    wire [3:0] py1 = y1[3:0];
+
+    wire has_ice = (|ice);
+    wire rot_warn = (scr1 == 3'd0) && (grade == 3'd4) && (rot_time <= 6'd3) && (rot_time != 6'd0);
+
+    reg [7:0] dyn_ch;
+    always @(*) begin
+        dyn_ch = static_ch1;
+        case (scr1)
+            3'd0: begin // PLAY
+                // "YOU" under current grade box (boxes at cc=43,48,53,58,63)
+                if (cr1 == 5'd2) begin
+                    if (grade == 3'd0 && cc1 == 7'd42) dyn_ch = 8'h59;
+                    if (grade == 3'd0 && cc1 == 7'd43) dyn_ch = 8'h4F;
+                    if (grade == 3'd0 && cc1 == 7'd44) dyn_ch = 8'h55;
+                    if (grade == 3'd1 && cc1 == 7'd47) dyn_ch = 8'h59;
+                    if (grade == 3'd1 && cc1 == 7'd48) dyn_ch = 8'h4F;
+                    if (grade == 3'd1 && cc1 == 7'd49) dyn_ch = 8'h55;
+                    if (grade == 3'd2 && cc1 == 7'd52) dyn_ch = 8'h59;
+                    if (grade == 3'd2 && cc1 == 7'd53) dyn_ch = 8'h4F;
+                    if (grade == 3'd2 && cc1 == 7'd54) dyn_ch = 8'h55;
+                    if (grade == 3'd3 && cc1 == 7'd57) dyn_ch = 8'h59;
+                    if (grade == 3'd3 && cc1 == 7'd58) dyn_ch = 8'h4F;
+                    if (grade == 3'd3 && cc1 == 7'd59) dyn_ch = 8'h55;
+                    if (grade == 3'd4 && cc1 == 7'd62) dyn_ch = 8'h59;
+                    if (grade == 3'd4 && cc1 == 7'd63) dyn_ch = 8'h4F;
+                    if (grade == 3'd4 && cc1 == 7'd64) dyn_ch = 8'h55;
+                end
+                // Status values
+                if (cr1 == 5'd5 && cc1 == 7'd10) dyn_ch = gletter(grade);
+                if (cr1 == 5'd7) begin
+                    if (grade < 3'd4) begin
+                        case (cc1)
+                            7'd9:  dyn_ch = gletter(grade + 3'd1);
+                            7'd11: dyn_ch = 8'h41; // A
+                            7'd12: dyn_ch = 8'h54; // T
+                            7'd14: dyn_ch = adig(nth);
+                            7'd15: dyn_ch = adig(nhu);
+                            7'd16: dyn_ch = adig(nte);
+                            7'd17: dyn_ch = adig(non);
+                        endcase
+                    end else begin
+                        case (cc1)
+                            7'd9:  dyn_ch = 8'h57; // W
+                            7'd10: dyn_ch = 8'h49; // I
+                            7'd11: dyn_ch = 8'h4E; // N
+                            7'd14: dyn_ch = 8'h32;
+                            7'd15: dyn_ch = 8'h30;
+                            7'd16: dyn_ch = 8'h30;
+                            7'd17: dyn_ch = 8'h30;
+                        endcase
+                    end
+                end
+                if (cr1 == 5'd9) begin
+                    if (grade >= 3'd1) begin
+                        if (cc1 == 7'd9)  dyn_ch = adig(mte);
+                        if (cc1 == 7'd10) dyn_ch = adig(mon);
+                        if (cc1 == 7'd11) dyn_ch = 8'h53; // S
+                    end else begin
+                        if (cc1 == 7'd9)  dyn_ch = 8'h4F;
+                        if (cc1 == 7'd10) dyn_ch = 8'h46;
+                        if (cc1 == 7'd11) dyn_ch = 8'h46;
+                    end
+                end
+                if (cr1 == 5'd11) begin
+                    if (bomb_active) begin
+                        case (cc1)
+                            7'd9:  dyn_ch = adig(bon);
+                            7'd11: dyn_ch = 8'h4D;
+                            7'd12: dyn_ch = 8'h4F;
+                            7'd13: dyn_ch = 8'h56;
+                            7'd14: dyn_ch = 8'h45;
+                            7'd15: dyn_ch = 8'h53;
+                        endcase
+                    end else begin
+                        case (cc1)
+                            7'd9:  dyn_ch = 8'h4E;
+                            7'd10: dyn_ch = 8'h4F;
+                            7'd11: dyn_ch = 8'h4E;
+                            7'd12: dyn_ch = 8'h45;
+                        endcase
+                    end
+                end
+                if (cr1 == 5'd13) begin
+                    if (has_ice) begin
+                        if (cc1 == 7'd9)  dyn_ch = adig(ite);
+                        if (cc1 == 7'd10) dyn_ch = adig(ion);
+                        if (cc1 == 7'd11) dyn_ch = 8'h53;
+                    end else begin
+                        if (cc1 == 7'd9)  dyn_ch = 8'h4E;
+                        if (cc1 == 7'd10) dyn_ch = 8'h4F;
+                        if (cc1 == 7'd11) dyn_ch = 8'h4E;
+                        if (cc1 == 7'd12) dyn_ch = 8'h45;
+                    end
+                end
+                if (cr1 == 5'd15) begin
+                    if (grade == 3'd4) begin
+                        if (cc1 == 7'd9)  dyn_ch = adig(rte);
+                        if (cc1 == 7'd10) dyn_ch = adig(ron);
+                        if (cc1 == 7'd11) dyn_ch = 8'h53;
+                    end else begin
+                        if (cc1 == 7'd9)  dyn_ch = 8'h4F;
+                        if (cc1 == 7'd10) dyn_ch = 8'h46;
+                        if (cc1 == 7'd11) dyn_ch = 8'h46;
+                    end
+                end
+                if (cr1 == 5'd17) begin
+                    if (rot_warn) begin
+                        case (cc1)
+                            7'd3:  dyn_ch = 8'h52; // R
+                            7'd4:  dyn_ch = 8'h4F; // O
+                            7'd5:  dyn_ch = 8'h54; // T
+                            7'd6:  dyn_ch = 8'h41; // A
+                            7'd7:  dyn_ch = 8'h54; // T
+                            7'd8:  dyn_ch = 8'h45; // E
+                            7'd9:  dyn_ch = 8'h20;
+                            7'd10: dyn_ch = 8'h49; // I
+                            7'd11: dyn_ch = 8'h4E; // N
+                            7'd12: dyn_ch = 8'h20;
+                            7'd13: dyn_ch = adig(ron);
+                            7'd14: dyn_ch = 8'h53; // S
+                            7'd15: dyn_ch = 8'h21; // !
+                        endcase
+                    end else if (ice_blocking) begin
+                        case (cc1)
+                            7'd3:  dyn_ch = 8'h49; // I
+                            7'd4:  dyn_ch = 8'h43; // C
+                            7'd5:  dyn_ch = 8'h45; // E
+                            7'd6:  dyn_ch = 8'h20;
+                            7'd7:  dyn_ch = 8'h48; // H
+                            7'd8:  dyn_ch = 8'h4F; // O
+                            7'd9:  dyn_ch = 8'h4C; // L
+                            7'd10: dyn_ch = 8'h44; // D
+                            7'd11: dyn_ch = 8'h53; // S
+                            7'd12: dyn_ch = 8'h20;
+                            7'd13: dyn_ch = 8'h4C; // L
+                            7'd14: dyn_ch = 8'h49; // I
+                            7'd15: dyn_ch = 8'h4E; // N
+                            7'd16: dyn_ch = 8'h45; // E
+                            7'd17: dyn_ch = 8'h21; // !
+                        endcase
+                    end else begin
+                        case (cc1)
+                            7'd3:  dyn_ch = 8'h47; // G
+                            7'd4:  dyn_ch = 8'h4F; // O
+                            7'd5:  dyn_ch = 8'h41; // A
+                            7'd6:  dyn_ch = 8'h4C; // L
+                            7'd7:  dyn_ch = 8'h3A; // :
+                            7'd8:  dyn_ch = 8'h20;
+                            7'd9:  dyn_ch = 8'h32;
+                            7'd10: dyn_ch = 8'h30;
+                            7'd11: dyn_ch = 8'h30;
+                            7'd12: dyn_ch = 8'h30;
+                            7'd13: dyn_ch = 8'h20;
+                            7'd14: dyn_ch = 8'h50; // P
+                            7'd15: dyn_ch = 8'h54; // T
+                            7'd16: dyn_ch = 8'h53; // S
+                        endcase
+                    end
+                end
+                // Tray labels (row 28)
+                if (cr1 == 5'd28) begin
+                    if (slot_used[0] && cc1 >= 7'd23 && cc1 <= 7'd28) begin
+                        case (cc1)
+                            7'd23: dyn_ch = 8'h20; 7'd24: dyn_ch = 8'h55; 7'd25: dyn_ch = 8'h53;
+                            7'd26: dyn_ch = 8'h45; 7'd27: dyn_ch = 8'h44; 7'd28: dyn_ch = 8'h20;
+                        endcase
+                    end else if (!slot_used[0] && sel_sw == 2'd0) begin
+                        if (cc1 == 7'd21 || cc1 == 7'd30) dyn_ch = 8'h2A; // *
+                    end
+                    if (slot_used[1] && cc1 >= 7'd37 && cc1 <= 7'd42) begin
+                        case (cc1)
+                            7'd37: dyn_ch = 8'h20; 7'd38: dyn_ch = 8'h55; 7'd39: dyn_ch = 8'h53;
+                            7'd40: dyn_ch = 8'h45; 7'd41: dyn_ch = 8'h44; 7'd42: dyn_ch = 8'h20;
+                        endcase
+                    end else if (!slot_used[1] && sel_sw == 2'd1) begin
+                        if (cc1 == 7'd35 || cc1 == 7'd44) dyn_ch = 8'h2A;
+                    end
+                    if (slot_used[2] && cc1 >= 7'd51 && cc1 <= 7'd56) begin
+                        case (cc1)
+                            7'd51: dyn_ch = 8'h20; 7'd52: dyn_ch = 8'h55; 7'd53: dyn_ch = 8'h53;
+                            7'd54: dyn_ch = 8'h45; 7'd55: dyn_ch = 8'h44; 7'd56: dyn_ch = 8'h20;
+                        endcase
+                    end else if (!slot_used[2] && sel_sw == 2'd2) begin
+                        if (cc1 == 7'd49 || cc1 == 7'd58) dyn_ch = 8'h2A;
+                    end
+                end
+            end
+            3'd1: begin // START
+                if (cr1 == 5'd10 && cc1 == 7'd41) dyn_ch = gletter(grade);
+            end
+            3'd2: begin // QUIZ
+                if (cr1 == 5'd1 && cc1 == 7'd72) dyn_ch = gletter(grade);
+                if (cr1 == 5'd16) begin
+                    if (cc1 == 7'd49) dyn_ch = {7'd0, qans[3]} + 8'h30;
+                    if (cc1 == 7'd50) dyn_ch = {7'd0, qans[2]} + 8'h30;
+                    if (cc1 == 7'd51) dyn_ch = {7'd0, qans[1]} + 8'h30;
+                    if (cc1 == 7'd52) dyn_ch = {7'd0, qans[0]} + 8'h30;
+                end
+                if (cr1 == 5'd18) begin
+                    if (cc1 == 7'd44) dyn_ch = adig(qte);
+                    if (cc1 == 7'd45) dyn_ch = adig(qon);
+                end
+                if (cr1 == 5'd23) begin
+                    if (cc1 == 7'd53) dyn_ch = gletter(grade);
+                    if (cc1 == 7'd58) dyn_ch = gletter((grade > 3'd0) ? (grade - 3'd1) : 3'd0);
+                end
+            end
+            3'd3: begin // GAME OVER
+                if (cr1 == 5'd13 && cc1 == 7'd46) dyn_ch = gletter(final_grade);
+                if (cr1 == 5'd15) begin
+                    if (cc1 == 7'd44) dyn_ch = adig(sth);
+                    if (cc1 == 7'd45) dyn_ch = adig(shu);
+                    if (cc1 == 7'd46) dyn_ch = adig(ste);
+                    if (cc1 == 7'd47) dyn_ch = adig(son);
+                end
+            end
+            3'd4: begin // WIN
+                if (cr1 == 5'd16) begin
+                    if (cc1 == 7'd44) dyn_ch = adig(sth);
+                    if (cc1 == 7'd45) dyn_ch = adig(shu);
+                    if (cc1 == 7'd46) dyn_ch = adig(ste);
+                    if (cc1 == 7'd47) dyn_ch = adig(son);
+                end
+            end
+        endcase
+    end
+
     wire [7:0] fbits;
-    font_rom u_font(.ch(tch), .row(py), .bits(fbits));
-    wire text_pix = fbits[7 - px];
+    font_rom u_font(.ch(dyn_ch), .row(py1), .bits(fbits));
+    wire text_pix = fbits[3'd7 - px1];
 
-    wire [9:0] yb = (y >= 10'd12) ? (y - 10'd12) : 10'd0;
-    wire [4:0] br5 = yb >> 5;
-    wire br_ok = (y >= 10'd12) && (br5 < 5'd15);
-    wire [3:0] br = br5[3:0];
-    wire [5:0] bc = x[9:4];
-    wire [3:0] hrow = (yb >> 1) & 4'hf;
-    wire [2:0] hcol = x[3:1];
-    wire [7:0] hch, hbits;
-    head_text u_head(.screen(screen), .bc(bc), .br(br), .score(score),
-        .qop(qop), .qa(qa), .qb(qb), .ch(hch));
+    // -----------------------------------------------------------------------
+    // Headline 2x Text (SCORE / ROAD TO A / LOGIC QUIZ / GAME OVER / YOU GOT AN A!)
+    // -----------------------------------------------------------------------
+    wire [9:0] yb = (y1 >= 10'd12) ? (y1 - 10'd12) : 10'd0;
+    wire br_ok = (y1 >= 10'd12) && (yb[9:5] < 5'd15);
+    wire [3:0] br1 = yb[8:5];
+    wire [5:0] bc1 = x1[9:4];
+    wire [3:0] hrow = yb[4:1];
+    wire [2:0] hcol = x1[3:1];
+
+    reg [7:0] hch;
+    always @(*) begin
+        hch = 8'h20;
+        case (scr1)
+            3'd0: if (br1 == 4'd0) begin
+                case (bc1)
+                    6'd3:  hch = 8'h53; // S
+                    6'd4:  hch = 8'h43; // C
+                    6'd5:  hch = 8'h4F; // O
+                    6'd6:  hch = 8'h52; // R
+                    6'd7:  hch = 8'h45; // E
+                    6'd9:  hch = adig(sth);
+                    6'd10: hch = adig(shu);
+                    6'd11: hch = adig(ste);
+                    6'd12: hch = adig(son);
+                endcase
+            end
+            3'd1: if (br1 == 4'd2) begin
+                case (bc1)
+                    6'd15: hch = 8'h52; // R
+                    6'd16: hch = 8'h4F; // O
+                    6'd17: hch = 8'h41; // A
+                    6'd18: hch = 8'h44; // D
+                    6'd20: hch = 8'h54; // T
+                    6'd21: hch = 8'h4F; // O
+                    6'd23: hch = 8'h41; // A
+                endcase
+            end
+            3'd2: begin
+                if (br1 == 4'd0) begin
+                    case (bc1)
+                        6'd1:  hch = 8'h53; 6'd2:  hch = 8'h43; 6'd3:  hch = 8'h4F;
+                        6'd4:  hch = 8'h52; 6'd5:  hch = 8'h45;
+                        6'd7:  hch = adig(sth); 6'd8: hch = adig(shu);
+                        6'd9:  hch = adig(ste); 6'd10: hch = adig(son);
+                    endcase
+                end
+                if (br1 == 4'd3) begin
+                    // "LOGIC QUIZ!" centered bc=15..25
+                    case (bc1)
+                        6'd15: hch = 8'h4C; 6'd16: hch = 8'h4F; 6'd17: hch = 8'h47;
+                        6'd18: hch = 8'h49; 6'd19: hch = 8'h43;
+                        6'd21: hch = 8'h51; 6'd22: hch = 8'h55; 6'd23: hch = 8'h49;
+                        6'd24: hch = 8'h5A; 6'd25: hch = 8'h21;
+                    endcase
+                end
+                if (br1 == 4'd5) begin
+                    // "1011 XOR 0110 = ?" centered bc=11..27
+                    case (bc1)
+                        6'd11: hch = {7'd0, qa[3]} + 8'h30;
+                        6'd12: hch = {7'd0, qa[2]} + 8'h30;
+                        6'd13: hch = {7'd0, qa[1]} + 8'h30;
+                        6'd14: hch = {7'd0, qa[0]} + 8'h30;
+                        6'd16: hch = (qop == 2'd0) ? 8'h41 : (qop == 2'd1) ? 8'h4F : (qop == 2'd2) ? 8'h58 : 8'h41;
+                        6'd17: hch = (qop == 2'd0) ? 8'h4E : (qop == 2'd1) ? 8'h52 : (qop == 2'd2) ? 8'h4F : 8'h44;
+                        6'd18: hch = (qop == 2'd0) ? 8'h44 : (qop == 2'd1) ? 8'h20 : (qop == 2'd2) ? 8'h52 : 8'h44;
+                        6'd20: hch = {7'd0, qb[3]} + 8'h30;
+                        6'd21: hch = {7'd0, qb[2]} + 8'h30;
+                        6'd22: hch = {7'd0, qb[1]} + 8'h30;
+                        6'd23: hch = {7'd0, qb[0]} + 8'h30;
+                        6'd25: hch = 8'h3D;
+                        6'd27: hch = 8'h3F;
+                    endcase
+                end
+            end
+            3'd3: if (br1 == 4'd4) begin
+                case (bc1)
+                    6'd15: hch = 8'h47; 6'd16: hch = 8'h41; 6'd17: hch = 8'h4D;
+                    6'd18: hch = 8'h45; 6'd20: hch = 8'h4F; 6'd21: hch = 8'h56;
+                    6'd22: hch = 8'h45; 6'd23: hch = 8'h52;
+                endcase
+            end
+            3'd4: if (br1 == 4'd3) begin
+                case (bc1)
+                    6'd13: hch = 8'h59; 6'd14: hch = 8'h4F; 6'd15: hch = 8'h55;
+                    6'd17: hch = 8'h47; 6'd18: hch = 8'h4F; 6'd19: hch = 8'h54;
+                    6'd21: hch = 8'h41; 6'd22: hch = 8'h4E;
+                    6'd24: hch = 8'h41; 6'd25: hch = 8'h21;
+                endcase
+            end
+        endcase
+    end
+
+    wire [7:0] hbits;
     font_rom u_hfont(.ch(hch), .row(hrow), .bits(hbits));
-    wire head_pix = br_ok && hbits[7 - hcol];
+    wire head_pix = br_ok && hbits[3'd7 - hcol];
 
-    wire [11:0] text_color = (screen == 4'd13) ? 12'hfff :
-                             (screen == 4'd6)  ? 12'h611 :
-                             (screen == 4'd14) ? 12'h211 :
-                             (screen == 4'd15) ? 12'h025 : 12'h111;
-    wire [11:0] head_color = (screen == 4'd13) ? 12'hfff :
-                             (screen == 4'd6)  ? 12'h711 :
-                             (screen == 4'd14) ? 12'ha00 :
-                             (screen == 4'd15) ? 12'h037 : 12'h111;
+    // Bomb cell countdown digit (inside 24x24 bomb sphere on board)
+    wire inb1 = (x1 >= 10'd192 && x1 < 10'd448 && y1 >= 10'd64 && y1 < 10'd320);
+    wire [2:0] bcol1 = x1[9:5] - 3'd6;
+    wire [2:0] brow1 = y1[9:5] - 3'd2;
+    wire [5:0] cell_id1 = {brow1, bcol1};
+    wire [4:0] cx1 = x1[4:0];
+    wire [4:0] cy1 = y1[4:0];
+    wire bomb_cell1 = (scr1 == 3'd0) && inb1 && bomb_active && (cell_id1 == bomb_pos);
+    wire [7:0] bdig_ch = {4'h3, bomb_count};
+    wire [3:0] bdig_row = cy1 - 5'd11;
+    wire [2:0] bdig_col = cx1 - 5'd12;
+    wire [7:0] bdig_bits;
+    font_rom u_bfont(.ch(bdig_ch), .row(bdig_row), .bits(bdig_bits));
+    wire bomb_dig_pix = bomb_cell1 && (cx1 >= 5'd12 && cx1 < 5'd20 && cy1 >= 5'd11 && cy1 < 5'd27) &&
+                        bdig_bits[3'd7 - bdig_col];
 
-    wire [11:0] start_bg = {4'h1, 4'h2 + {1'b0, y[8:6]}, 4'h9};
-    wire [11:0] win_bg = {4'h9, 4'hc, 4'hf - {2'b00, y[8:7]}};
-    wire over_dot = (x[4:0] == y[4:0]);
-    wire conf_a = diamond(x, y, 10'd64,  10'd96,  3'd4) ||
-                  diamond(x, y, 10'd566, 10'd112, 3'd5) ||
-                  diamond(x, y, 10'd96,  10'd408, 3'd4);
-    wire conf_b = diamond(x, y, 10'd556, 10'd392, 3'd6) ||
-                  diamond(x, y, 10'd200, 10'd56,  3'd3) ||
-                  diamond(x, y, 10'd456, 10'd430, 3'd3);
+    // -----------------------------------------------------------------------
+    // Geometry & Layer Composition (Stage 1 -> Stage 2)
+    // -----------------------------------------------------------------------
+    // Deep Block Blast Navy Gradient Background
+    wire [3:0] bg_band = y1[8:5];
+    wire [11:0] bb_bg = {4'd2, 4'd3 + {2'b00, bg_band[3:2]}, 4'd7 + {1'b0, bg_band[3:1]}} -
+                        ((x1[4:0] == y1[4:0]) ? 12'h011 : 12'h000);
 
-    wire cut_start = corner_cut(x, y, 10'd88, 10'd80, 10'd551, 10'd420, 4'd12);
-    wire in_start = (screen == 4'd13) && (x >= 88 && x <= 551 && y >= 80 && y <= 420) && !cut_start;
-    wire cut_start_sh = corner_cut(x, y, 10'd94, 10'd86, 10'd557, 10'd426, 4'd12);
-    wire in_start_sh = (screen == 4'd13) && (x >= 94 && x <= 557 && y >= 86 && y <= 426) && !cut_start_sh;
-    wire start_border = in_start && (x < 92 || x > 547 || y < 84 || y > 416);
-    wire start_ul = (x >= 280 && x <= 359 && y >= 160 && y <= 162);
+    // Play screen panels
+    wire in_top_bar    = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd8, 10'd6, 10'd631, 10'd50, 4'd6);
+    wire top_border    = (scr1 == 3'd0) && in_rbox_edge(x1, y1, 10'd8, 10'd6, 10'd631, 10'd50, 4'd6, 3'd2);
 
-    wire cut_top = corner_cut(x, y, 10'd8, 10'd8, 10'd631, 10'd47, 4'd8);
-    wire in_top = (x >= 8 && x <= 631 && y >= 8 && y <= 47) && !cut_top;
-    wire top_border = in_top && (x < 11 || x > 628 || y < 10 || y > 45);
-    wire top_accent = in_top && (y >= 44 && y <= 46) && x >= 12 && x <= 627;
+    wire in_stat_sh    = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd18, 10'd68, 10'd178, 10'd322, 4'd6);
+    wire in_stat       = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd14, 10'd64, 10'd174, 10'd318, 4'd6);
+    wire stat_border   = (scr1 == 3'd0) && in_rbox_edge(x1, y1, 10'd14, 10'd64, 10'd174, 10'd318, 4'd6, 3'd2);
 
-    wire cut_stat = corner_cut(x, y, 10'd16, 10'd72, 10'd183, 10'd231, 4'd8);
-    wire in_stat = (x >= 16 && x <= 183 && y >= 72 && y <= 231) && !cut_stat;
-    wire stat_border = in_stat && (x < 19 || x > 180 || y < 75 || y > 228);
-    wire stat_accent = in_stat && x >= 16 && x <= 20 && y >= 76 && y <= 227;
-    wire stat_div = in_stat && (y == 104 || y == 136 || y == 168 || y == 200) &&
-                    x >= 24 && x <= 175;
-    wire cut_stat_sh = corner_cut(x, y, 10'd21, 10'd77, 10'd188, 10'd236, 4'd8);
-    wire in_stat_sh = (x >= 21 && x <= 188 && y >= 77 && y <= 236) && !cut_stat_sh;
+    wire in_leg_sh     = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd468, 10'd68, 10'd628, 10'd322, 4'd6);
+    wire in_leg        = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd464, 10'd64, 10'd624, 10'd318, 4'd6);
+    wire leg_border    = (scr1 == 3'd0) && in_rbox_edge(x1, y1, 10'd464, 10'd64, 10'd624, 10'd318, 4'd6, 3'd2);
 
-    wire cut_leg = corner_cut(x, y, 10'd452, 10'd88, 10'd628, 10'd232, 4'd10);
-    wire in_leg = (x >= 452 && x <= 628 && y >= 88 && y <= 232) && !cut_leg;
-    wire leg_border = in_leg && (x < 455 || x > 625 || y < 91 || y > 229);
-    wire cut_leg_sh = corner_cut(x, y, 10'd457, 10'd93, 10'd633, 10'd237, 4'd10);
-    wire in_leg_sh = (x >= 457 && x <= 633 && y >= 93 && y <= 237) && !cut_leg_sh;
+    wire in_board_sh   = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd188, 10'd60, 10'd457, 10'd329, 4'd6);
+    wire in_board_frm  = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd184, 10'd56, 10'd453, 10'd325, 4'd6);
+    wire board_frm_bd  = (scr1 == 3'd0) && in_rbox_edge(x1, y1, 10'd184, 10'd56, 10'd453, 10'd325, 4'd6, 3'd3);
 
-    wire cut_tray = corner_cut(x, y, 10'd152, 10'd344, 10'd488, 10'd460, 4'd12);
-    wire in_trayp = (x >= 152 && x <= 488 && y >= 344 && y <= 460) && !cut_tray;
-    wire tray_border = in_trayp && (x < 155 || x > 485 || y < 347 || y > 457);
-    wire cut_tray_sh = corner_cut(x, y, 10'd158, 10'd350, 10'd494, 10'd466, 4'd12);
-    wire in_tray_sh = (x >= 158 && x <= 494 && y >= 350 && y <= 466) && !cut_tray_sh;
+    // Journey bar boxes (F, D, C, B, A at cc=43,48,53,58,63 -> x0=334,374,414,454,494)
+    wire [2:0] jbox_i = (x1 < 10'd370) ? 3'd0 : (x1 < 10'd410) ? 3'd1 :
+                        (x1 < 10'd450) ? 3'd2 : (x1 < 10'd490) ? 3'd3 : 3'd4;
+    wire [9:0] jx0 = 10'd334 + ({7'd0, jbox_i} * 10'd40);
+    wire in_jbox = (scr1 == 3'd0) && (x1 >= 10'd334 && x1 < 10'd522) &&
+                   in_rbox(x1, y1, jx0, 10'd11, jx0 + 10'd27, 10'd34, 4'd4);
+    wire jbox_bd = (scr1 == 3'd0) && (x1 >= 10'd334 && x1 < 10'd522) &&
+                   in_rbox_edge(x1, y1, jx0, 10'd11, jx0 + 10'd27, 10'd34, 4'd4, 3'd2);
+    wire in_jlink = (scr1 == 3'd0) && (y1 >= 10'd21 && y1 <= 10'd23) &&
+                    ((x1 >= 10'd362 && x1 < 10'd374) || (x1 >= 10'd402 && x1 < 10'd414) ||
+                     (x1 >= 10'd442 && x1 < 10'd454) || (x1 >= 10'd482 && x1 < 10'd494) ||
+                     (x1 >= 10'd522 && x1 < 10'd544 && !x1[2]));
 
-    wire [1:0] slot = (x < 256) ? 2'd0 : (x < 368) ? 2'd1 : 2'd2;
-    wire [9:0] sx0 = (slot == 2'd0) ? 10'd160 : (slot == 2'd1) ? 10'd272 : 10'd384;
-    wire cut_slot = corner_cut(x, y, sx0, 10'd352, sx0 + 10'd95, 10'd447, 4'd10);
-    wire in_slot = (x >= sx0 && x <= sx0 + 95 && y >= 352 && y <= 447) && !cut_slot;
-    wire slot_border = in_slot && (x < sx0 + 3 || x > sx0 + 92 || y < 355 || y > 444);
-    wire [9:0] sx = x - sx0;
-    wire [9:0] sy = y - 10'd352;
-    wire slot_sel = (sel_sw == slot) && !slot_used[slot];
-    wire slot_off = slot_used[slot];
-    wire [24:0] tmask = (slot == 2'd0) ? tray_mask0 :
-                        (slot == 2'd1) ? tray_mask1 : tray_mask2;
-    wire [2:0] tcol = (slot == 2'd0) ? tray_color0 :
-                      (slot == 2'd1) ? tray_color1 : tray_color2;
-    wire [2:0] tsx = (sx - 10'd8) >> 4;
-    wire [2:0] tsy = (sy - 10'd8) >> 4;
-    wire [4:0] tidx = tsy * 3'd5 + tsx;
-    wire shape_on = in_slot && sx >= 8 && sx < 88 && sy >= 8 && sy < 88 &&
-                    tmask[tidx] && !slot_off;
+    // Status bars (move timer bar at y=162..167, ice timer bar at y=226..231)
+    wire move_bar_bg = (scr1 == 3'd0) && (x1 >= 10'd24 && x1 < 10'd164 && y1 >= 10'd162 && y1 <= 10'd167);
+    wire [9:0] move_bar_w = {4'd0, move_time} * 10'd7; // max 20*7 = 140
+    wire move_bar_fg = move_bar_bg && (grade >= 3'd1) && ((x1 - 10'd24) < move_bar_w);
 
-    wire inb = (x >= 192 && x < 448 && y >= 64 && y < 320);
-    wire [2:0] bcol = x[9:5] - 3'd6;
-    wire [2:0] brow = y[9:5] - 3'd2;
-    wire [5:0] cell_id = {brow, bcol};
-    wire [4:0] cellx = x[4:0];
-    wire [4:0] celly = y[4:0];
-    wire grid = (cellx == 5'd0) || (celly == 5'd0);
-    wire [2:0] cidx = color[cell_id * 3 +: 3];
-    wire [11:0] cpal = pal(cidx);
-    wire block_area = cellx >= 5'd1 && celly >= 5'd1;
-    wire block_light = (cellx == 5'd1) || (celly == 5'd1);
-    wire block_dark = (cellx == 5'd31) || (celly == 5'd31);
-    wire occ_cell = occupied[cell_id];
-    wire ice_cell = ice[cell_id];
-    wire ghost_show = (screen == 4'd1) && !sel_none && !sel_used;
-    wire ghost_cell = ghost_mask[cell_id] && ghost_show;
-    wire cursor_cell = (screen == 4'd1) && (cell_id == {cursor_row, cursor_col});
-    wire cursor_frame = cursor_cell &&
-                        (cellx <= 5'd2 || cellx >= 5'd29 || celly <= 5'd2 || celly >= 5'd29);
-    wire bomb_cell = bomb_active && (cell_id == bomb_pos);
-    wire bomb_ring = (cellx >= 6 && cellx <= 25 && celly >= 6 && celly <= 25) &&
-                     !(cellx >= 12 && cellx <= 19 && celly >= 12 && celly <= 19);
-    wire bomb_core = (cellx >= 13 && cellx <= 18 && celly >= 13 && celly <= 18);
+    wire ice_bar_bg = (scr1 == 3'd0) && (x1 >= 10'd24 && x1 < 10'd144 && y1 >= 10'd226 && y1 <= 10'd231);
+    wire [9:0] ice_bar_w = {4'd0, ice_time} * 10'd3; // max 40*3 = 120
+    wire ice_bar_fg = ice_bar_bg && has_ice && ((x1 - 10'd24) < ice_bar_w);
 
-    wire cut_board = corner_cut(x, y, 10'd190, 10'd62, 10'd449, 10'd321, 4'd4);
-    wire in_board = (x >= 190 && x <= 449 && y >= 62 && y <= 321) && !cut_board;
-    wire board_border = in_board && (x < 193 || x > 446 || y < 65 || y > 318);
-    wire cut_board_sh = corner_cut(x, y, 10'd194, 10'd66, 10'd453, 10'd325, 4'd4);
-    wire in_board_sh = (x >= 194 && x <= 453 && y >= 66 && y <= 325) && !cut_board_sh;
+    // Legend mini 20x20 icons (Green Ghost & Red Ghost; Ice & Bomb use sprites!)
+    wire in_leg_green = (scr1 == 3'd0) && (x1 >= 10'd474 && x1 < 10'd494 && y1 >= 10'd178 && y1 < 10'd198);
+    wire in_leg_red   = (scr1 == 3'd0) && (x1 >= 10'd474 && x1 < 10'd494 && y1 >= 10'd226 && y1 < 10'd246);
 
-    wire [3:0] box_i = (x < 392) ? 4'd0 : (x < 416) ? 4'd1 :
-                       (x < 440) ? 4'd2 : (x < 464) ? 4'd3 : 4'd4;
-    wire [9:0] bx0 = 10'd368 + {6'd0, box_i} * 10'd24;
-    wire [9:0] bx = x - bx0;
-    wire cut_box = corner_cut(x, y, bx0, 10'd9, bx0 + 10'd21, 10'd28, 4'd5);
-    wire box_here = (x >= 368 && x < 488 && y >= 9 && y <= 28) &&
-                    bx < 22 && !cut_box;
-    wire box_sel = box_here && (box_i == grade);
-    wire box_border = box_here && (bx < 2 || bx > 19 || y < 11 || y > 26);
+    // Board cells
+    wire [2:0] cidx1 = color[cell_id1 * 3 +: 3];
+    wire occ_cell1   = occupied[cell_id1];
+    wire ice_cell1   = ice[cell_id1];
+    wire sel_none    = (sel_sw == 2'd3);
+    wire sel_used    = sel_none ? 1'b1 : slot_used[sel_sw];
+    wire ghost_show  = (screen == 5'd1) && !sel_none && !sel_used;
+    wire ghost_cell1 = ghost_mask[cell_id1] && ghost_show;
+    wire cursor_cell1 = (screen == 5'd1) && (cell_id1 == {cursor_row, cursor_col});
+    wire cursor_bracket = cursor_cell1 &&
+                          ((cx1 < 5'd8 || cx1 > 5'd23) && (cy1 < 5'd3 || cy1 > 5'd28) ||
+                           (cy1 < 5'd8 || cy1 > 5'd23) && (cx1 < 5'd3 || cx1 > 5'd28));
 
-    wire prof_cap = (x >= 489 && x <= 497 && y >= 9 && y <= 11);
-    wire prof_head = (x >= 490 && x <= 496 && y >= 12 && y <= 18) &&
-                     !((x <= 490 || x >= 496) && (y <= 12 || y >= 18));
-    wire prof_body = (x >= 492 && x <= 493 && y >= 19 && y <= 28);
-    wire prof_arms = (x >= 488 && x <= 497 && y >= 20 && y <= 21);
-    wire prof_legs = (y >= 28 && y <= 35) &&
-                     ((x >= 492 && x <= 493) ||
-                      (x == 490 + (y - 28)) || (x == 495 - (y - 28)));
-    wire prof_book = (x >= 497 && x <= 503 && y >= 22 && y <= 26);
+    // Tray dock & 3 centered slots (x=160, 272, 384; y=346..441)
+    wire in_tray_sh   = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd148, 10'd340, 10'd499, 10'd470, 4'd8);
+    wire in_tray_dock = (scr1 == 3'd0) && in_rbox(x1, y1, 10'd144, 10'd336, 10'd495, 10'd466, 4'd8);
+    wire tray_dock_bd = (scr1 == 3'd0) && in_rbox_edge(x1, y1, 10'd144, 10'd336, 10'd495, 10'd466, 4'd8, 3'd2);
 
-    wire ice_icon = (x >= 456 && x <= 471 && y >= 96 && y <= 111);
-    wire ice_ring = ice_icon && (x < 458 || x > 469 || y < 98 || y > 109);
-    wire ice_cross = ice_icon && ((x >= 462 && x <= 465) || (y >= 102 && y <= 105));
-    wire bomb_icon = (x >= 456 && x <= 471 && y >= 128 && y <= 143);
-    wire bomb_ring_i = bomb_icon && (x < 458 || x > 469 || y < 130 || y > 141);
-    wire ghost_icon = (x >= 456 && x <= 471 && y >= 160 && y <= 175);
-    wire ghost_ring = ghost_icon && (x < 458 || x > 469 || y < 162 || y > 173);
-    wire melt_icon = (x >= 456 && x <= 471 && y >= 192 && y <= 207);
-    wire melt_ring = melt_icon && (x < 458 || x > 469 || y < 194 || y > 205);
-    wire melt_line = melt_icon && (y >= 199 && y <= 200) && x >= 460 && x <= 467;
+    wire [1:0] slot1 = (x1 < 10'd264) ? 2'd0 : (x1 < 10'd376) ? 2'd1 : 2'd2;
+    wire [9:0] sx0 = (slot1 == 2'd0) ? 10'd160 : (slot1 == 2'd1) ? 10'd272 : 10'd384;
+    wire in_slot = (scr1 == 3'd0) && in_rbox(x1, y1, sx0, 10'd346, sx0 + 10'd95, 10'd441, 4'd6);
+    wire slot_bd = (scr1 == 3'd0) && in_rbox_edge(x1, y1, sx0, 10'd346, sx0 + 10'd95, 10'd441, 4'd6, 3'd2);
+    wire slot_sel = (sel_sw == slot1) && !slot_used[slot1];
+    wire slot_off = slot_used[slot1];
 
-    wire gbadge = (screen == 4'd6) && (x >= 524 && x <= 604 && y >= 8 && y <= 40);
-    wire gbadge_border = gbadge && (x < 527 || x > 601 || y < 11 || y > 37);
+    wire [24:0] tmask = (slot1 == 2'd0) ? tray_mask0 : (slot1 == 2'd1) ? tray_mask1 : tray_mask2;
+    wire [2:0]  tcol  = (slot1 == 2'd0) ? tray_color0 : (slot1 == 2'd1) ? tray_color1 : tray_color2;
+    wire [2:0]  tw    = (slot1 == 2'd0) ? tray_w0 : (slot1 == 2'd1) ? tray_w1 : tray_w2;
+    wire [2:0]  th    = (slot1 == 2'd0) ? tray_h0 : (slot1 == 2'd1) ? tray_h1 : tray_h2;
+    wire [6:0]  tox   = 7'd48 - {1'b0, tw, 3'd0};
+    wire [6:0]  toy   = 7'd48 - {1'b0, th, 3'd0};
+    wire [9:0]  sx_l  = x1 - sx0;
+    wire [9:0]  sy_l  = y1 - 10'd346;
+    wire in_tshape_box = in_slot && !slot_off &&
+                         (sx_l >= {3'd0, tox}) && (sx_l < ({3'd0, tox} + {3'd0, tw, 4'd0})) &&
+                         (sy_l >= {3'd0, toy}) && (sy_l < ({3'd0, toy} + {3'd0, th, 4'd0}));
+    wire [9:0] tsx_rel = sx_l - {3'd0, tox};
+    wire [9:0] tsy_rel = sy_l - {3'd0, toy};
+    wire [4:0] tidx = tsy_rel[6:4] * 5'd5 + tsx_rel[6:4];
+    wire tray_tile_on = in_tshape_box && tmask[tidx];
 
-    wire cut_quiz = corner_cut(x, y, 10'd112, 10'd120, 10'd527, 10'd359, 4'd14);
-    wire in_quiz = (screen == 4'd6) && (x >= 112 && x <= 527 && y >= 120 && y <= 359) && !cut_quiz;
-    wire quiz_border = in_quiz && (x < 116 || x > 523 || y < 124 || y > 355);
-    wire quiz_head = in_quiz && !quiz_border && y >= 124 && y <= 164;
-    wire quiz_div = in_quiz && !quiz_border && (y == 164 || y == 165);
-    wire cut_quiz_sh = corner_cut(x, y, 10'd118, 10'd126, 10'd533, 10'd365, 4'd14);
-    wire in_quiz_sh = (screen == 4'd6) && (x >= 118 && x <= 533 && y >= 126 && y <= 365) && !cut_quiz_sh;
-    wire [9:0] qbar_x = 10'd136 + {3'd0, quiz_time} * 7'd24;
-    wire quiz_bar_bg = in_quiz && x >= 136 && x <= 503 && y >= 336 && y <= 344;
-    wire quiz_bar = quiz_bar_bg && (x < qbar_x);
+    // START screen card & decorative floating mini-blocks
+    wire in_start_sh = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd86, 10'd54, 10'd565, 10'd442, 4'd10);
+    wire in_start    = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd80, 10'd48, 10'd559, 10'd436, 4'd10);
+    wire start_bd    = (scr1 == 3'd1) && in_rbox_edge(x1, y1, 10'd80, 10'd48, 10'd559, 10'd436, 4'd10, 3'd3);
+    wire start_cta   = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6);
+    wire start_cta_bd = (scr1 == 3'd1) && in_rbox_edge(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6, 3'd2);
 
-    wire cut_over = corner_cut(x, y, 10'd152, 10'd144, 10'd487, 10'd303, 4'd12);
-    wire in_over = (screen == 4'd14) && (x >= 152 && x <= 487 && y >= 144 && y <= 303) && !cut_over;
-    wire over_border = in_over && (x < 156 || x > 483 || y < 148 || y > 299);
-    wire over_head = in_over && !over_border && y >= 156 && y <= 196;
-    wire over_div = in_over && !over_border && (y == 196 || y == 197);
-    wire cut_over_sh = corner_cut(x, y, 10'd158, 10'd150, 10'd493, 10'd309, 4'd12);
-    wire in_over_sh = (screen == 4'd14) && (x >= 158 && x <= 493 && y >= 150 && y <= 309) && !cut_over_sh;
+    // Decorative 16x16 floating Block Blast shapes on START borders
+    reg dec_on;
+    reg [2:0] dec_col;
+    reg [3:0] dec_lx, dec_ly;
+    always @(*) begin
+        dec_on = 1'b0; dec_col = 3'd0; dec_lx = 4'd0; dec_ly = 4'd0;
+        if (scr1 == 3'd1) begin
+            // Top-left L-shape (x=24..55, y=64..111)
+            if ((x1 >= 24 && x1 < 40 && y1 >= 64 && y1 < 112) ||
+                (x1 >= 40 && x1 < 56 && y1 >= 96 && y1 < 112)) begin
+                dec_on = 1'b1; dec_col = 3'd4; dec_lx = x1[3:0] - 4'd8; dec_ly = y1[3:0];
+            end
+            // Bottom-left 2x2 square (x=24..55, y=320..351)
+            else if (x1 >= 24 && x1 < 56 && y1 >= 320 && y1 < 352) begin
+                dec_on = 1'b1; dec_col = 3'd1; dec_lx = x1[3:0] - 4'd8; dec_ly = y1[3:0];
+            end
+            // Top-right T-shape (x=576..623, y=80..111)
+            else if ((x1 >= 576 && x1 < 624 && y1 >= 80 && y1 < 96) ||
+                     (x1 >= 592 && x1 < 608 && y1 >= 96 && y1 < 112)) begin
+                dec_on = 1'b1; dec_col = 3'd5; dec_lx = x1[3:0]; dec_ly = y1[3:0];
+            end
+            // Bottom-right 1x3 bar (x=592..607, y=304..351)
+            else if (x1 >= 592 && x1 < 608 && y1 >= 304 && y1 < 352) begin
+                dec_on = 1'b1; dec_col = 3'd3; dec_lx = x1[3:0]; dec_ly = y1[3:0];
+            end
+        end
+    end
 
-    wire cut_win = corner_cut(x, y, 10'd120, 10'd140, 10'd519, 10'd339, 4'd14);
-    wire in_win = (screen == 4'd15) && (x >= 120 && x <= 519 && y >= 140 && y <= 339) && !cut_win;
-    wire win_border = in_win && (x < 124 || x > 515 || y < 144 || y > 335);
-    wire win_head = in_win && !win_border && y >= 152 && y <= 196;
-    wire win_div = in_win && !win_border && (y == 196 || y == 197);
-    wire cut_win_sh = corner_cut(x, y, 10'd126, 10'd146, 10'd525, 10'd345, 4'd14);
-    wire in_win_sh = (screen == 4'd15) && (x >= 126 && x <= 525 && y >= 146 && y <= 345) && !cut_win_sh;
-    wire [9:0] sdx = (x > 319) ? (x - 319) : (319 - x);
-    wire [9:0] sdy = (y > 157) ? (y - 157) : (157 - y);
-    wire star = (x >= 300 && x <= 338 && y >= 145 && y <= 169) && (sdx + sdy <= 10);
+    // QUIZ screen panels + 4 visual switches
+    wire in_quiz_sh = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd102, 10'd86, 10'd549, 10'd406, 4'd10);
+    wire in_quiz    = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd96, 10'd80, 10'd543, 10'd400, 4'd10);
+    wire quiz_bd    = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd96, 10'd80, 10'd543, 10'd400, 4'd10, 3'd3);
+    wire quiz_hdr   = in_quiz && (y1 < 10'd142);
+    wire quiz_bar_bg = in_quiz && (x1 >= 10'd136 && x1 < 10'd504 && y1 >= 10'd312 && y1 <= 10'd322);
+    wire [9:0] qbar_w = {3'd0, quiz_time} * 10'd24; // 15*24 = 360
+    wire quiz_bar_fg = quiz_bar_bg && ((x1 - 10'd136) < qbar_w);
+    wire in_gbadge  = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4);
+    wire gbadge_bd  = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4, 3'd2);
 
-    wire letter_sel = text_pix && play && box_here && box_sel;
+    // 4 visual switches (x=264, 296, 328, 360; y=218..245)
+    wire [1:0] sw_i = (x1 < 10'd292) ? 2'd0 : (x1 < 10'd324) ? 2'd1 : (x1 < 10'd356) ? 2'd2 : 2'd3;
+    wire [9:0] sw_x0 = 10'd264 + ({8'd0, sw_i} << 5);
+    wire in_sw_vis = (scr1 == 3'd2) && (x1 >= 10'd264 && x1 < 10'd380 && y1 >= 10'd218 && y1 <= 10'd245) &&
+                     (x1 < sw_x0 + 10'd20);
+    wire sw_bd     = in_sw_vis && (x1 == sw_x0 || x1 == sw_x0 + 10'd19 || y1 == 10'd218 || y1 == 10'd245);
+    wire sw_is_on  = qans[2'd3 - sw_i];
+    wire sw_knob   = in_sw_vis && (x1 >= sw_x0 + 10'd3 && x1 <= sw_x0 + 10'd16) &&
+                     (sw_is_on ? (y1 >= 10'd221 && y1 <= 10'd230) : (y1 >= 10'd233 && y1 <= 10'd242));
 
+    // GAME OVER & WIN panels (header flush to border, zero gap!)
+    wire in_over_sh = (scr1 == 3'd3) && in_rbox(x1, y1, 10'd146, 10'd118, 10'd505, 10'd350, 4'd10);
+    wire in_over    = (scr1 == 3'd3) && in_rbox(x1, y1, 10'd140, 10'd112, 10'd499, 10'd344, 4'd10);
+    wire over_bd    = (scr1 == 3'd3) && in_rbox_edge(x1, y1, 10'd140, 10'd112, 10'd499, 10'd344, 4'd10, 3'd3);
+    wire over_hdr   = in_over && (y1 < 10'd184);
+
+    wire in_win_sh  = (scr1 == 3'd4) && in_rbox(x1, y1, 10'd118, 10'd94, 10'd533, 10'd370, 4'd10);
+    wire in_win     = (scr1 == 3'd4) && in_rbox(x1, y1, 10'd112, 10'd88, 10'd527, 10'd364, 4'd10);
+    wire win_bd     = (scr1 == 3'd4) && in_rbox_edge(x1, y1, 10'd112, 10'd88, 10'd527, 10'd364, 4'd10, 3'd3);
+    wire win_hdr    = in_win && (y1 < 10'd154);
+
+    wire win_stars_a = (scr1 == 3'd4) && !in_win && (
+                       diamond(x1, y1, 10'd56,  10'd72,  3'd5) ||
+                       diamond(x1, y1, 10'd72,  10'd384, 3'd5) ||
+                       diamond(x1, y1, 10'd180, 10'd42,  3'd4));
+    wire win_stars_b = (scr1 == 3'd4) && !in_win && (
+                       diamond(x1, y1, 10'd584, 10'd92,  3'd6) ||
+                       diamond(x1, y1, 10'd568, 10'd368, 3'd6) ||
+                       diamond(x1, y1, 10'd460, 10'd424, 3'd4));
+
+    // Final RGB mux
     reg [11:0] rgb;
     always @(*) begin
-        rgb = 12'hfed;
-        if (x < 8 || x >= 632 || y < 8 || y >= 472) rgb = 12'h123;
+        rgb = bb_bg;
 
-        if (screen == 4'd13) rgb = start_bg;
-        if (screen == 4'd6)  rgb = 12'hfdf;
-        if (screen == 4'd14) begin
-            rgb = 12'h445;
-            if (over_dot) rgb = 12'h334;
-        end
-        if (screen == 4'd15) begin
-            rgb = win_bg;
-            if (conf_a) rgb = 12'hfe4;
-            if (conf_b) rgb = 12'hf8e;
+        if (scr1 == 3'd3) begin
+            rgb = (x1[4:0] == y1[4:0]) ? 12'h212 : 12'h312;
+        end else if (scr1 == 3'd4) begin
+            rgb = {4'd2, 4'd4 + {2'b00, bg_band[3:2]}, 4'd9 + {2'b00, bg_band[3:2]}};
+            if (win_stars_a) rgb = anim_cnt[4] ? 12'hf8d : 12'hfe4;
+            if (win_stars_b) rgb = anim_cnt[4] ? 12'hfe4 : 12'hf8d;
         end
 
-        if (in_start_sh) rgb = 12'h135;
-        if (in_start) rgb = start_border ? 12'h68a : 12'h246;
-        if (in_start && start_ul) rgb = 12'h47a;
+        // START screen
+        if (scr1 == 3'd1) begin
+            if (dec_on) rgb = bb_tile(dec_col, {1'b0, dec_lx}, {1'b0, dec_ly}, 6'd16, 3'd2);
+            if (in_start_sh) rgb = 12'h012;
+            if (in_start)    rgb = start_bd ? 12'h48f : 12'h125;
+            if (in_start && x1 >= 10'd220 && x1 <= 10'd419 && y1 >= 10'd113 && y1 <= 10'd116)
+                rgb = 12'hfc2; // gold title underline
+            if (start_cta)   rgb = start_cta_bd ? 12'hff8 : (anim_cnt[4] ? 12'h2a6 : 12'h2c7);
+        end
 
-        if (play) begin
-            if (in_stat_sh) rgb = 12'hdcb;
+        // PLAY screen
+        if (scr1 == 3'd0) begin
+            if (in_top_bar) rgb = top_border ? 12'h36b : 12'h125;
+            if (in_jlink)   rgb = 12'h58d;
+            if (in_jbox) begin
+                if (jbox_bd) rgb = (jbox_i == grade) ? 12'hff8 : 12'h47b;
+                else if (jbox_i < grade)  rgb = 12'h296;
+                else if (jbox_i == grade) rgb = 12'h37f;
+                else rgb = 12'h124;
+            end
+
+            if (in_stat_sh) rgb = 12'h012;
             if (in_stat) begin
-                if (stat_border) rgb = 12'hbbd;
-                else if (stat_accent) rgb = 12'h47a;
-                else if (stat_div) rgb = 12'hddc;
-                else rgb = 12'hffe;
+                if (stat_border) rgb = 12'h36b;
+                else if (y1 < 10'd80) rgb = 12'h248;
+                else rgb = 12'h125;
             end
-            if (in_leg_sh) rgb = 12'hdcb;
-            if (in_leg) rgb = leg_border ? 12'hddc : 12'hfee;
+            if (move_bar_bg) rgb = move_bar_fg ? ((move_time <= 6'd5) ? 12'hf44 : 12'h3d8) : 12'h013;
+            if (ice_bar_bg)  rgb = ice_bar_fg  ? 12'h6ef : 12'h013;
 
-            if (in_board_sh) rgb = 12'hccb;
-            if (in_board) rgb = board_border ? 12'h47a : 12'hfed;
+            if (in_leg_sh) rgb = 12'h012;
+            if (in_leg) begin
+                if (leg_border) rgb = 12'h36b;
+                else if (y1 < 10'd80) rgb = 12'h248;
+                else rgb = 12'h125;
+            end
+            if (in_leg_green) rgb = bb_tile(3'd1, x1 - 10'd474, y1 - 10'd178, 6'd20, 3'd2);
+            if (in_leg_red)   rgb = bb_tile(3'd2, x1 - 10'd474, y1 - 10'd226, 6'd20, 3'd2);
 
-            if (in_top) rgb = top_border ? 12'hfef : 12'heef;
-            if (top_accent) rgb = 12'h47a;
-
-            if (box_here) rgb = box_border ? 12'h9ac : (box_sel ? 12'h36f : 12'hdfe);
-            if (prof_cap || prof_head || prof_body || prof_arms || prof_legs)
-                rgb = 12'h111;
-            if (prof_book) rgb = 12'h47a;
-
-            if (inb) begin
-                rgb = grid ? 12'hdde : 12'hfff;
-                if (occ_cell && block_area)
-                    rgb = block_light ? light(cpal) :
-                          block_dark  ? dark(cpal) : cpal;
-                if (ice_cell && block_area)
-                    rgb = block_light ? 12'hcff :
-                          block_dark  ? 12'h6ad : 12'h9df;
-                if (ice_cell && ((cellx == 6 && celly == 6) ||
-                                 (cellx == 25 && celly == 24))) rgb = 12'hfff;
-                if (bomb_cell) rgb = 12'hfdd;
-                if (bomb_cell && bomb_ring) rgb = 12'he33;
-                if (bomb_cell && bomb_core) rgb = 12'h711;
-                if (ghost_cell)
-                    rgb = ghost_fits ? (block_light ? 12'hefe : 12'hcfe)
-                                     : (block_light ? 12'hfee : 12'hfdd);
-                if (ghost_cell && (cellx == 5'd1 || cellx == 5'd31 ||
-                                   celly == 5'd1 || celly == 5'd31))
-                    rgb = ghost_fits ? 12'h4a8 : 12'he55;
-                if (cursor_frame) rgb = 12'h47a;
+            if (in_board_sh)  rgb = 12'h012;
+            if (in_board_frm) begin
+                if (board_frm_bd) rgb = rot_warn ? (anim_cnt[3] ? 12'hf44 : 12'hfc2) : 12'h47c;
+                else rgb = 12'h113;
             end
 
-            if (in_tray_sh) rgb = 12'hdcb;
-            if (in_trayp) rgb = tray_border ? 12'hddc : 12'hfee;
+            if (inb1) begin
+                // Recessed dark navy well for empty cell
+                if (cx1 == 5'd0 || cy1 == 5'd0) rgb = 12'h012;
+                else if (cx1 == 5'd1 || cy1 == 5'd1) rgb = 12'h113;
+                else if (cx1 == 5'd31 || cy1 == 5'd31) rgb = 12'h236;
+                else rgb = 12'h124;
+
+                if (occ_cell1)
+                    rgb = bb_tile(cidx1, cx1, cy1, 6'd32, 3'd3);
+
+                // Frosted ice crystal overlay preserving underlying color
+                if (ice_cell1) begin
+                    if (cx1 <= 5'd2 || cx1 >= 5'd29 || cy1 <= 5'd2 || cy1 >= 5'd29)
+                        rgb = 12'h9ef;
+                    else if ((cx1 + cy1) == 6'd12 || (cx1 + cy1) == 6'd13 ||
+                             (cx1 + cy1) == 6'd49 || (cx1 + cy1) == 6'd50)
+                        rgb = 12'hcff;
+                end
+
+                // Bomb danger highlight behind sprite
+                if (bomb_cell1 && (cx1 >= 5'd2 && cx1 <= 5'd29 && cy1 >= 5'd2 && cy1 <= 5'd29)) begin
+                    if (bomb_count <= 4'd2 && anim_cnt[4]) rgb = 12'h912;
+                end
+
+                // Ghost preview (outline + translucent dither)
+                if (ghost_cell1) begin
+                    if (cx1 <= 5'd2 || cx1 >= 5'd29 || cy1 <= 5'd2 || cy1 >= 5'd29)
+                        rgb = ghost_fits ? 12'h4f9 : 12'hf45;
+                    else if (x1[0] ^ y1[0])
+                        rgb = ghost_fits ? 12'h3a6 : 12'ha23;
+                end
+
+                // Golden cursor corner brackets
+                if (cursor_bracket)
+                    rgb = 12'hfe3;
+            end
+
+            // Bottom tray
+            if (in_tray_sh)   rgb = 12'h012;
+            if (in_tray_dock) rgb = tray_dock_bd ? 12'h36b : 12'h125;
             if (in_slot) begin
-                if (slot_off) rgb = slot_border ? 12'h999 : 12'hbbb;
-                else if (slot_sel) rgb = slot_border ? 12'hf90 : 12'hfff;
-                else rgb = slot_border ? 12'h9ac : 12'hfff;
+                if (slot_off)      rgb = slot_bd ? 12'h235 : 12'h113;
+                else if (slot_sel) rgb = slot_bd ? 12'hfc2 : 12'h248;
+                else               rgb = slot_bd ? 12'h47b : 12'h136;
             end
-            if (shape_on) rgb = pal(tcol);
-
-            if (ice_icon) rgb = ice_ring ? 12'h47a : 12'h9df;
-            if (ice_cross) rgb = 12'hfff;
-            if (bomb_icon) rgb = bomb_ring_i ? 12'h911 : 12'he54;
-            if (ghost_icon) rgb = ghost_ring ? 12'h4a8 : 12'hcfe;
-            if (melt_icon) rgb = melt_ring ? 12'h47a : 12'h9df;
-            if (melt_line) rgb = 12'hfff;
+            if (tray_tile_on)
+                rgb = bb_tile(tcol, {1'b0, tsx_rel[3:0]}, {1'b0, tsy_rel[3:0]}, 6'd16, 3'd2);
         end
 
-        if (gbadge) rgb = gbadge_border ? 12'he45 : 12'hfef;
-
-        if (in_quiz_sh) rgb = 12'hebc;
-        if (in_quiz) begin
-            if (quiz_border) rgb = 12'he45;
-            else if (quiz_head) rgb = 12'hfdd;
-            else if (quiz_div) rgb = 12'he45;
-            else rgb = 12'hfef;
+        // QUIZ screen
+        if (scr1 == 3'd2) begin
+            if (in_top_bar || (y1 >= 10'd6 && y1 <= 10'd50 && x1 >= 10'd8 && x1 <= 10'd631 &&
+                in_rbox(x1, y1, 10'd8, 10'd6, 10'd631, 10'd50, 4'd6)))
+                rgb = in_rbox_edge(x1, y1, 10'd8, 10'd6, 10'd631, 10'd50, 4'd6, 3'd2) ? 12'h47b : 12'h125;
+            if (in_gbadge) rgb = gbadge_bd ? 12'hfc2 : 12'h248;
+            if (in_quiz_sh) rgb = 12'h012;
+            if (in_quiz) begin
+                if (quiz_bd) rgb = 12'he45;
+                else if (quiz_hdr) rgb = (y1 >= 10'd140) ? 12'he45 : 12'h512;
+                else rgb = 12'h125;
+            end
+            if (in_sw_vis) begin
+                if (sw_bd) rgb = 12'h012;
+                else if (sw_knob) rgb = 12'hfff;
+                else rgb = sw_is_on ? 12'h295 : 12'h346;
+            end
+            if (quiz_bar_bg) rgb = quiz_bar_fg ? ((quiz_time > 7'd5) ? 12'h3d8 : 12'he45) : 12'h013;
         end
-        if (quiz_bar_bg) rgb = 12'heef;
-        if (quiz_bar) rgb = (quiz_time > 7'd5) ? 12'h4c8 : 12'he45;
 
-        if (in_over_sh) rgb = 12'h334;
-        if (in_over) begin
-            if (over_border) rgb = 12'hd55;
-            else if (over_head) rgb = 12'hfdd;
-            else if (over_div) rgb = 12'hd55;
-            else rgb = 12'hffe;
+        // GAME OVER screen
+        if (scr1 == 3'd3) begin
+            if (in_over_sh) rgb = 12'h101;
+            if (in_over) begin
+                if (over_bd) rgb = 12'he45;
+                else if (over_hdr) rgb = (y1 >= 10'd182) ? 12'he45 : 12'h512;
+                else rgb = 12'h124;
+            end
         end
 
-        if (in_win_sh) rgb = 12'h68a;
-        if (in_win) begin
-            if (win_border) rgb = 12'h58a;
-            else if (win_head) rgb = 12'hcdf;
-            else if (win_div) rgb = 12'h58a;
-            else rgb = 12'hbdf;
+        // WIN screen
+        if (scr1 == 3'd4) begin
+            if (in_win_sh) rgb = 12'h013;
+            if (in_win) begin
+                if (win_bd) rgb = 12'hfc2;
+                else if (win_hdr) rgb = (y1 >= 10'd152) ? 12'hfc2 : 12'h25a;
+                else rgb = 12'h137;
+            end
         end
-        if (screen == 4'd15 && star) rgb = 12'hfe4;
 
-        if (text_pix) rgb = letter_sel ? 12'hfff : text_color;
-        if (head_pix) rgb = head_color;
+        // Pixel-art sprites
+        if (spr_active1 && spr_idx1 != 4'd0)
+            rgb = spr_pal(spr_idx1);
+
+        // Bomb countdown digit on top of bomb sprite
+        if (bomb_dig_pix)
+            rgb = (bomb_count <= 4'd2 && anim_cnt[4]) ? 12'hff4 : 12'hfff;
+
+        // Text overlays
+        if (text_pix && scr1 != 3'd5) begin
+            if (scr1 == 3'd0 && cr1 == 5'd17 && rot_warn)
+                rgb = anim_cnt[3] ? 12'hf55 : 12'hfc2;
+            else if (scr1 == 3'd0 && cr1 == 5'd17 && ice_blocking)
+                rgb = 12'h7ef;
+            else if (scr1 == 3'd1 && start_cta)
+                rgb = 12'hfff;
+            else
+                rgb = 12'heef;
+        end
+        if (head_pix) begin
+            if (scr1 == 3'd4 || scr1 == 3'd1) rgb = 12'hfd4;
+            else if (scr1 == 3'd3) rgb = 12'hf77;
+            else rgb = 12'hfff;
+        end
     end
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             vga_r <= 4'd0; vga_g <= 4'd0; vga_b <= 4'd0;
+            hs_out <= 1'b1; vs_out <= 1'b1;
         end else begin
-            vga_r <= video_on ? rgb[11:8] : 4'd0;
-            vga_g <= video_on ? rgb[7:4] : 4'd0;
-            vga_b <= video_on ? rgb[3:0] : 4'd0;
+            hs_out <= hs1;
+            vs_out <= vs1;
+            vga_r <= von1 ? rgb[11:8] : 4'd0;
+            vga_g <= von1 ? rgb[7:4]  : 4'd0;
+            vga_b <= von1 ? rgb[3:0]  : 4'd0;
         end
     end
 endmodule

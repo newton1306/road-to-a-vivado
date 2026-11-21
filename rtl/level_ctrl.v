@@ -12,13 +12,15 @@ module level_ctrl (
     output reg  ice_en,
     output reg  bomb_en
 );
+    wire [2:0] safe_start = (start_grade > 3'd4) ? 3'd4 : start_grade;
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            grade <= start_grade;
+            grade <= 3'd0;
         end else if (start_load) begin
-            grade <= start_grade;
+            grade <= safe_start;
         end else if (demote_en) begin
-            grade <= (grade > 3'd0) ? grade - 3'd1 : 3'd0;
+            grade <= (grade > 3'd0) ? (grade - 3'd1) : 3'd0;
         end else if (chk_en) begin
             if (score >= 14'd1200) grade <= 3'd4;
             else if (score >= 14'd750) grade <= 3'd3;
@@ -27,6 +29,7 @@ module level_ctrl (
             else grade <= 3'd0;
         end
     end
+
     always @(*) begin
         case (grade)
             3'd0: floor = 14'd0;

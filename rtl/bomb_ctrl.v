@@ -3,6 +3,7 @@ module bomb_ctrl (
     input  wire rst_n,
     input  wire trigger,
     input  wire finish,
+    input  wire rotate_en,
     input  wire [63:0] occupied,
     input  wire [15:0] rand,
     input  wire move_pulse,
@@ -16,8 +17,8 @@ module bomb_ctrl (
 );
     integer k;
     reg [5:0] newpos;
-    reg exp_r;
     reg found;
+
     always @(*) begin
         newpos = rand[5:0];
         found = 1'b0;
@@ -28,32 +29,31 @@ module bomb_ctrl (
             end
         end
     end
+
     assign defused = active && clear_valid && clear_mask[pos];
-    assign exploded = exp_r;
+    assign exploded = active && (count == 4'd0) && !defused;
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             active <= 1'b0;
             count <= 4'd0;
             pos <= 6'd0;
-            exp_r <= 1'b0;
         end else begin
-            exp_r <= 1'b0;
-            if (trigger && !active) begin
+            if (finish) begin
+                active <= 1'b0;
+                count <= 4'd0;
+            end else if (trigger && !active && found) begin
                 active <= 1'b1;
                 count <= 4'd8;
                 pos <= newpos;
             end else if (active && defused) begin
                 active <= 1'b0;
+                count <= 4'd0;
             end else if (active && move_pulse) begin
-                if (count <= 4'd1) begin
-                    count <= 4'd0;
-                    active <= 1'b0;
-                    exp_r <= 1'b1;
-                end else begin
-                    count <= count - 4'd1;
-                end
-            end else if (finish) begin
-                active <= 1'b0;
+                if (count > 4'd0) count <= count - 4'd1;
+            end else if (active && rotate_en) begin
+                // 90 deg CW: new_r = old_c, new_c = 7 - old_r
+                pos <= {pos[2:0], 3'd7 - pos[5:3]};
             end
         end
     end

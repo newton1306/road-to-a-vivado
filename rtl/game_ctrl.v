@@ -12,13 +12,17 @@ module game_ctrl (
     input  wire [2:0] start_grade,
     input  wire [63:0] ghost_mask,
     input  wire ghost_fits,
+    input  wire [2:0] sel_shape_color,
     input  wire [63:0] clear_mask,
     input  wire [4:0] n_clear,
     input  wire [63:0] occupied,
     input  wire [63:0] ice,
     input  wire [63:0] freeze_mask,
     input  wire freeze_valid,
+    input  wire freeze_done,
     input  wire bomb_active,
+    input  wire [5:0] bomb_pos,
+    input  wire [3:0] bomb_count,
     input  wire bomb_defused,
     input  wire bomb_exploded,
     input  wire quiz_correct,
@@ -26,10 +30,11 @@ module game_ctrl (
     input  wire quiz_timeout,
     input  wire move_zero,
     input  wire ice_zero,
+    input  wire rot_zero,
     input  wire [13:0] score,
     input  wire [2:0] grade,
     input  wire [15:0] rand,
-    output reg  [3:0] state,
+    output reg  [4:0] state,
     output reg  [2:0] cursor_col,
     output reg  [2:0] cursor_row,
     output reg  [2:0] slot_used,
@@ -41,6 +46,7 @@ module game_ctrl (
     output reg  melt_en,
     output reg  ice_set_en,
     output reg  explode_en,
+    output reg  rotate_en,
     output reg  score_load_en,
     output reg  [13:0] score_load_val,
     output reg  score_add_en,
@@ -59,6 +65,8 @@ module game_ctrl (
     output reg  move_en,
     output reg  ice_load,
     output reg  ice_en,
+    output reg  rot_load,
+    output reg  rot_en,
     output reg  start_load,
     output reg  [3:0] tray0,
     output reg  [3:0] tray1,
@@ -66,15 +74,27 @@ module game_ctrl (
     output reg  [2:0] final_grade,
     output reg  [2:0] check_col,
     output reg  [2:0] check_row,
-    output reg  [1:0] check_slot
+    output reg  [1:0] check_slot,
+    output reg  sfx_move,
+    output reg  sfx_place,
+    output reg  sfx_clear,
+    output reg  sfx_defuse,
+    output reg  sfx_explode,
+    output reg  sfx_quiz_ok,
+    output reg  sfx_quiz_bad,
+    output reg  sfx_promote,
+    output reg  sfx_win,
+    output reg  sfx_gameover
 );
-    localparam [3:0] S_INIT = 4'd0, S_PLAY = 4'd1, S_PLACE = 4'd2, S_CLEAR = 4'd3;
-    localparam [3:0] S_BOMB = 4'd4, S_EXPLODE = 4'd5, S_QUIZ = 4'd6, S_HAZARD = 4'd7;
-    localparam [3:0] S_LEVEL = 4'd8, S_REFILL = 4'd9, S_CHECK = 4'd10, S_TIMEOUT = 4'd11;
-    localparam [3:0] S_MELT = 4'd12, S_START = 4'd13, S_GAMEOVER = 4'd14, S_WIN = 4'd15;
+    localparam [4:0] S_INIT = 5'd0, S_PLAY = 5'd1, S_PLACE = 5'd2, S_CLEAR = 5'd3;
+    localparam [4:0] S_BOMB = 5'd4, S_EXPLODE = 5'd5, S_QUIZ = 5'd6, S_HAZARD = 5'd7;
+    localparam [4:0] S_LEVEL = 5'd8, S_REFILL = 5'd9, S_CHECK = 5'd10, S_TIMEOUT = 5'd11;
+    localparam [4:0] S_MELT = 5'd12, S_START = 5'd13, S_GAMEOVER = 5'd14, S_WIN = 5'd15;
+    localparam [4:0] S_ROTATE = 5'd16;
 
     reg [7:0] check_cnt;
-    reg init_done;
+    reg sub;
+    reg [1:0] haz_step;
     reg [5:0] move_count;
     reg [5:0] bombs_since;
     integer i;
@@ -82,7 +102,10 @@ module game_ctrl (
     reg [13:0] line_pts;
     reg sel_none;
     reg sel_used;
-    reg [3:0] sel_shape;
+    reg defuse_now;
+
+    wire [2:0] safe_start = (start_grade > 3'd4) ? 3'd4 : start_grade;
+    wire has_ice = (|ice);
 
     function [13:0] floor_of; input [2:0] g;
         begin
@@ -96,42 +119,40 @@ module game_ctrl (
             endcase
         end
     endfunction
-    function [2:0] shape_col; input [3:0] idx;
+
+    function [2:0] grade_of_score; input [13:0] sc;
         begin
-            case (idx)
-                4'd0, 4'd6, 4'd10, 4'd15: shape_col = 3'd4;
-                4'd1, 4'd2, 4'd14, 4'd11: shape_col = 3'd6;
-                4'd3, 4'd4, 4'd12: shape_col = 3'd5;
-                4'd5, 4'd9, 4'd13: shape_col = 3'd7;
-                4'd7, 4'd8, 4'd14: shape_col = 3'd1;
-                default: shape_col = 3'd4;
-            endcase
+            if (sc >= 14'd1200) grade_of_score = 3'd4;
+            else if (sc >= 14'd750) grade_of_score = 3'd3;
+            else if (sc >= 14'd400) grade_of_score = 3'd2;
+            else if (sc >= 14'd150) grade_of_score = 3'd1;
+            else grade_of_score = 3'd0;
         end
     endfunction
 
     always @(*) begin
         pop = 14'd0;
         for (i = 0; i < 64; i = i + 1) if (ghost_mask[i]) pop = pop + 14'd1;
-        line_pts = 14'd0;
         line_pts = {9'd0, n_clear} * {9'd0, n_clear} * 14'd10;
         sel_none = (sel_sw == 2'd3);
         sel_used = sel_none ? 1'b1 : slot_used[sel_sw];
         sel_idx = sel_sw;
-        sel_shape = (sel_sw == 2'd0) ? tray0 : (sel_sw == 2'd1) ? tray1 : (sel_sw == 2'd2) ? tray2 : 4'd0;
+        defuse_now = bomb_active && (n_clear != 5'd0) && clear_mask[bomb_pos];
         check_slot = check_cnt[7:6];
-        check_row = check_cnt[5:3];
-        check_col = check_cnt[2:0];
+        check_row  = check_cnt[5:3];
+        check_col  = check_cnt[2:0];
     end
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state <= S_START;
-            init_done <= 1'b0;
+            sub <= 1'b0;
+            haz_step <= 2'd0;
             cursor_col <= 3'd0; cursor_row <= 3'd0;
             slot_used <= 3'd0; check_cnt <= 8'd0;
             move_count <= 6'd0; bombs_since <= 6'd0;
             place_en <= 0; clear_en <= 0; clear_mask_out <= 64'd0;
-            melt_en <= 0; ice_set_en <= 0; explode_en <= 0;
+            melt_en <= 0; ice_set_en <= 0; explode_en <= 0; rotate_en <= 0;
             score_load_en <= 0; score_load_val <= 0;
             score_add_en <= 0; score_add_amt <= 0;
             score_sub_en <= 0; score_sub_amt <= 0;
@@ -139,122 +160,205 @@ module game_ctrl (
             freeze_trigger <= 0; bomb_trigger <= 0; bomb_finish <= 0;
             bomb_move_pulse <= 0; quiz_start <= 0; lfsr_advance <= 0;
             move_load <= 0; move_en <= 0; ice_load <= 0; ice_en <= 0;
-            start_load <= 0;
+            rot_load <= 0; rot_en <= 0; start_load <= 0;
             tray0 <= 4'd0; tray1 <= 4'd1; tray2 <= 4'd2;
             final_grade <= 3'd0; place_color <= 3'd0;
+            sfx_move <= 0; sfx_place <= 0; sfx_clear <= 0; sfx_defuse <= 0;
+            sfx_explode <= 0; sfx_quiz_ok <= 0; sfx_quiz_bad <= 0;
+            sfx_promote <= 0; sfx_win <= 0; sfx_gameover <= 0;
         end else begin
             place_en <= 0; clear_en <= 0; clear_mask_out <= 64'd0;
-            melt_en <= 0; ice_set_en <= 0; explode_en <= 0;
+            melt_en <= 0; ice_set_en <= 0; explode_en <= 0; rotate_en <= 0;
             score_load_en <= 0; score_load_val <= 0;
             score_add_en <= 0; score_add_amt <= 0;
             score_sub_en <= 0; score_sub_amt <= 0;
             lvl_chk_en <= 0; lvl_demote_en <= 0;
             freeze_trigger <= 0; bomb_trigger <= 0; bomb_finish <= 0;
             bomb_move_pulse <= 0; quiz_start <= 0; lfsr_advance <= 0;
-            move_load <= 0; ice_load <= 0;
-            start_load <= 0;
+            move_load <= 0; ice_load <= 0; rot_load <= 0; start_load <= 0;
+            sfx_move <= 0; sfx_place <= 0; sfx_clear <= 0; sfx_defuse <= 0;
+            sfx_explode <= 0; sfx_quiz_ok <= 0; sfx_quiz_bad <= 0;
+            sfx_promote <= 0; sfx_win <= 0; sfx_gameover <= 0;
+
             move_en <= (state == S_PLAY) && (grade >= 3'd1);
-            ice_en <= (state == S_PLAY) && (grade == 3'd1 || grade == 3'd3 || grade == 3'd4);
+            ice_en  <= (state == S_PLAY) && has_ice;
+            rot_en  <= (state == S_PLAY) && (grade == 3'd4);
+            if (grade != 3'd4 && state == S_PLAY) rot_load <= 1'b1;
+
             case (state)
                 S_START: begin
-                    start_load <= 1;
-                    if (pulse_c) state <= S_INIT;
+                    start_load <= 1'b1;
+                    sub <= 1'b0;
+                    if (pulse_c) begin
+                        state <= S_INIT;
+                    end
                 end
                 S_INIT: begin
-                    if (!init_done) begin
-                        clear_en <= 1; clear_mask_out <= 64'hffffffffffffffff;
-                        score_load_en <= 1; score_load_val <= floor_of(start_grade);
+                    if (!sub) begin
+                        clear_en <= 1'b1; clear_mask_out <= 64'hffffffffffffffff;
+                        score_load_en <= 1'b1; score_load_val <= floor_of(safe_start);
+                        start_load <= 1'b1;
+                        bomb_finish <= 1'b1;
                         slot_used <= 3'd0; check_cnt <= 8'd0;
                         move_count <= 6'd0; bombs_since <= 6'd0;
                         cursor_col <= 3'd0; cursor_row <= 3'd0;
                         tray0 <= rand[3:0]; tray1 <= rand[7:4]; tray2 <= rand[11:8];
-                        lfsr_advance <= 1;
-                        final_grade <= start_grade;
-                        move_load <= 1; ice_load <= 1;
-                        init_done <= 1'b1;
+                        lfsr_advance <= 1'b1;
+                        final_grade <= safe_start;
+                        move_load <= 1'b1; ice_load <= 1'b1; rot_load <= 1'b1;
+                        sub <= 1'b1;
                     end else begin
-                        init_done <= 1'b0;
+                        sub <= 1'b0;
                         state <= S_CHECK;
                     end
                 end
                 S_PLAY: begin
-                    if (pulse_u && cursor_row > 3'd0) cursor_row <= cursor_row - 3'd1;
-                    if (pulse_d && cursor_row < 3'd7) cursor_row <= cursor_row + 3'd1;
-                    if (pulse_l && cursor_col > 3'd0) cursor_col <= cursor_col - 3'd1;
-                    if (pulse_r && cursor_col < 3'd7) cursor_col <= cursor_col + 3'd1;
+                    sub <= 1'b0;
+                    if (pulse_u && cursor_row > 3'd0) begin cursor_row <= cursor_row - 3'd1; sfx_move <= 1'b1; end
+                    if (pulse_d && cursor_row < 3'd7) begin cursor_row <= cursor_row + 3'd1; sfx_move <= 1'b1; end
+                    if (pulse_l && cursor_col > 3'd0) begin cursor_col <= cursor_col - 3'd1; sfx_move <= 1'b1; end
+                    if (pulse_r && cursor_col < 3'd7) begin cursor_col <= cursor_col + 3'd1; sfx_move <= 1'b1; end
                     if (pulse_c && !sel_none && !sel_used && ghost_fits) begin
                         state <= S_PLACE;
                     end else if (move_zero && grade >= 3'd1) begin
                         state <= S_TIMEOUT;
-                    end else if (ice_zero && (grade == 3'd1 || grade == 3'd3 || grade == 3'd4)) begin
+                    end else if (ice_zero && has_ice) begin
                         state <= S_MELT;
+                    end else if (rot_zero && grade == 3'd4) begin
+                        state <= S_ROTATE;
                     end
                 end
                 S_PLACE: begin
-                    place_en <= 1;
-                    place_color <= shape_col(sel_shape);
-                    score_add_en <= 1; score_add_amt <= pop;
-                    slot_used[sel_idx] <= 1'b1;
-                    bomb_move_pulse <= 1;
-                    move_count <= move_count + 6'd1;
-                    if (!bomb_active) bombs_since <= bombs_since + 6'd1;
-                    move_load <= 1;
-                    state <= S_CLEAR;
+                    if (!sub) begin
+                        place_en <= 1'b1;
+                        place_color <= sel_shape_color;
+                        score_add_en <= 1'b1; score_add_amt <= pop;
+                        slot_used[sel_idx] <= 1'b1;
+                        bomb_move_pulse <= 1'b1;
+                        move_count <= move_count + 6'd1;
+                        if (!bomb_active) bombs_since <= bombs_since + 6'd1;
+                        move_load <= 1'b1;
+                        sfx_place <= 1'b1;
+                        sub <= 1'b1;
+                    end else begin
+                        sub <= 1'b0;
+                        state <= S_CLEAR;
+                    end
                 end
                 S_CLEAR: begin
-                    clear_en <= 1;
-                    score_add_en <= 1;
-                    score_add_amt <= line_pts + (bomb_defused ? 14'd50 : 14'd0);
-                    state <= S_BOMB;
+                    if (!sub) begin
+                        if (n_clear != 5'd0) begin
+                            clear_en <= 1'b1;
+                            score_add_en <= 1'b1;
+                            score_add_amt <= line_pts + (defuse_now ? 14'd50 : 14'd0);
+                            if (defuse_now) sfx_defuse <= 1'b1;
+                            else sfx_clear <= 1'b1;
+                        end
+                        sub <= 1'b1;
+                    end else begin
+                        sub <= 1'b0;
+                        state <= S_BOMB;
+                    end
                 end
                 S_BOMB: begin
-                    if (bomb_exploded) state <= S_EXPLODE;
+                    sub <= 1'b0;
+                    if (bomb_active && (bomb_count == 4'd0)) state <= S_EXPLODE;
                     else state <= S_HAZARD;
                 end
                 S_EXPLODE: begin
-                    explode_en <= 1;
-                    bomb_finish <= 1;
-                    quiz_start <= 1;
-                    state <= S_QUIZ;
+                    if (!sub) begin
+                        explode_en <= 1'b1;
+                        bomb_finish <= 1'b1;
+                        quiz_start <= 1'b1;
+                        sfx_explode <= 1'b1;
+                        sub <= 1'b1;
+                    end else begin
+                        sub <= 1'b0;
+                        state <= S_QUIZ;
+                    end
                 end
                 S_QUIZ: begin
-                    if (quiz_correct) begin
-                        score_add_en <= 1; score_add_amt <= 14'd30;
-                        state <= S_HAZARD;
-                    end else if (quiz_wrong || quiz_timeout) begin
-                        lvl_demote_en <= 1;
-                        score_load_en <= 1;
-                        score_load_val <= floor_of((grade > 3'd0) ? grade - 3'd1 : 3'd0);
+                    if (!sub) begin
+                        if (quiz_correct) begin
+                            score_add_en <= 1'b1; score_add_amt <= 14'd30;
+                            sfx_quiz_ok <= 1'b1;
+                            sub <= 1'b1;
+                        end else if (quiz_wrong || quiz_timeout) begin
+                            lvl_demote_en <= 1'b1;
+                            score_load_en <= 1'b1;
+                            score_load_val <= floor_of((grade > 3'd0) ? (grade - 3'd1) : 3'd0);
+                            sfx_quiz_bad <= 1'b1;
+                            sub <= 1'b1;
+                        end
+                    end else begin
+                        sub <= 1'b0;
                         state <= S_HAZARD;
                     end
                 end
                 S_HAZARD: begin
-                    if ((grade == 3'd1 || grade == 3'd3 || grade == 3'd4) &&
-                        move_count >= 6'd5 && (|ice) == 1'b0 && freeze_valid) begin
-                        ice_set_en <= 1;
-                        ice_load <= 1;
-                        move_count <= 6'd0;
-                    end
-                    if (grade >= 3'd2 && !bomb_active && (grade == 3'd4 || bombs_since >= 6'd3)) begin
-                        bomb_trigger <= 1;
-                        bombs_since <= 6'd0;
-                    end
-                    state <= S_LEVEL;
+                    case (haz_step)
+                        2'd0: begin
+                            if ((grade == 3'd1 || grade == 3'd3 || grade == 3'd4) &&
+                                move_count >= 6'd5 && !has_ice) begin
+                                freeze_trigger <= 1'b1;
+                                haz_step <= 2'd1;
+                            end else begin
+                                haz_step <= 2'd2;
+                            end
+                        end
+                        2'd1: begin
+                            if (freeze_done) begin
+                                if (freeze_valid) begin
+                                    ice_set_en <= 1'b1;
+                                    ice_load <= 1'b1;
+                                    move_count <= 6'd0;
+                                end
+                                haz_step <= 2'd2;
+                            end
+                        end
+                        2'd2: begin
+                            if (grade >= 3'd2 && !bomb_active && (grade == 3'd4 || bombs_since >= 6'd3)) begin
+                                bomb_trigger <= 1'b1;
+                                bombs_since <= 6'd0;
+                            end
+                            haz_step <= 2'd3;
+                        end
+                        default: begin
+                            haz_step <= 2'd0;
+                            sub <= 1'b0;
+                            state <= S_LEVEL;
+                        end
+                    endcase
                 end
                 S_LEVEL: begin
-                    lvl_chk_en <= 1;
-                    if (score >= 14'd2000) state <= S_WIN;
-                    else if (slot_used == 3'd7) state <= S_REFILL;
-                    else state <= S_CHECK;
+                    if (!sub) begin
+                        if (score >= 14'd2000) begin
+                            final_grade <= 3'd4;
+                            sfx_win <= 1'b1;
+                            state <= S_WIN;
+                        end else begin
+                            lvl_chk_en <= 1'b1;
+                            if (grade_of_score(score) > grade) sfx_promote <= 1'b1;
+                            sub <= 1'b1;
+                        end
+                    end else begin
+                        sub <= 1'b0;
+                        check_cnt <= 8'd0;
+                        if (slot_used == 3'd7) state <= S_REFILL;
+                        else state <= S_CHECK;
+                    end
                 end
                 S_REFILL: begin
                     tray0 <= rand[3:0]; tray1 <= rand[7:4]; tray2 <= rand[11:8];
-                    lfsr_advance <= 1;
+                    lfsr_advance <= 1'b1;
                     slot_used <= 3'd0;
+                    check_cnt <= 8'd0;
                     state <= S_CHECK;
                 end
                 S_CHECK: begin
                     if (check_cnt >= 8'd192) begin
+                        final_grade <= grade;
+                        sfx_gameover <= 1'b1;
                         state <= S_GAMEOVER;
                     end else if (check_slot < 2'd3 && !slot_used[check_slot] && ghost_fits) begin
                         check_cnt <= 8'd0;
@@ -264,13 +368,33 @@ module game_ctrl (
                     end
                 end
                 S_TIMEOUT: begin
-                    score_sub_en <= 1; score_sub_amt <= 14'd20;
-                    move_load <= 1;
+                    score_sub_en <= 1'b1; score_sub_amt <= 14'd20;
+                    move_load <= 1'b1;
+                    sfx_quiz_bad <= 1'b1;
                     state <= S_PLAY;
                 end
                 S_MELT: begin
-                    melt_en <= 1;
-                    state <= S_CLEAR;
+                    if (!sub) begin
+                        melt_en <= 1'b1;
+                        ice_load <= 1'b1;
+                        sub <= 1'b1;
+                    end else begin
+                        sub <= 1'b0;
+                        state <= S_CLEAR;
+                    end
+                end
+                S_ROTATE: begin
+                    if (!sub) begin
+                        rotate_en <= 1'b1;
+                        rot_load <= 1'b1;
+                        move_load <= 1'b1;
+                        sfx_move <= 1'b1;
+                        sub <= 1'b1;
+                    end else begin
+                        sub <= 1'b0;
+                        check_cnt <= 8'd0;
+                        state <= S_CHECK;
+                    end
                 end
                 S_GAMEOVER, S_WIN: begin
                     if (pulse_c) state <= S_START;

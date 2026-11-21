@@ -1,6 +1,10 @@
 # gitignore
-sim/
 build/
+vivado_tmp/
+sim/*.rpt
+sim/*.log
+sim/*.ppm
+!sim/*.png
 *.vcd
 *.vvp
 *.out
@@ -8,6 +12,7 @@ build/
 *.jou
 *.log
 *.str
+*.dmp
 *.xpr.bak
 *.srcs/
 *.runs/
@@ -16,6 +21,7 @@ build/
 *.sim/
 *.ip_user_files/
 *.hw/
+**/__pycache__/
 .DS_Store
 .Xil/
 clockInfo.txt
