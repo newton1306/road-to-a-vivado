@@ -1,6 +1,5 @@
 # Program the Nexys A7 over JTAG with the generated bitstream
 set root [file dirname [file dirname [file normalize [info script]]]]
-cd $root
 set bit "$root/build/top.bit"
 if {![file exists $bit]} {
   error "Bitstream not found: $bit (run scripts/synth_checkpoint.tcl + impl_only.tcl first)"
