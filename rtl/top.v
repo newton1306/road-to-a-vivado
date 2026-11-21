@@ -87,8 +87,8 @@ module top (
         .score(score)
     );
 
-    wire move_zero = (move_val == 8'd0);
-    wire ice_zero = (ice_val == 8'd0);
+    wire move_zero;
+    wire ice_zero;
     sec_timer #(.START(20)) u_movetimer(
         .clk(clk), .rst_n(rst_n), .load(gc_move_load), .en(gc_move_en), .tick(tick),
         .zero(move_zero), .value(move_val)

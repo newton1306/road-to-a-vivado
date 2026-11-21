@@ -32,3 +32,9 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
 ## 2026-11-21 — tooling
 - iverilog/vvp not installed by brew; built from source (steveicarus/iverilog) with brew bison/flex in PATH, prefix $HOME/.local/iverilog. scripts/run_tests.sh uses that absolute path. Verified iverilog 14.0 compiles+runs a smoke test THIS session.
 - vivado NOT on PATH; builds/board flashing NOT VERIFIED here. Milestones still tagged; [FLASH] gives commands.
+
+## 2026-11-21 — Vivado synthesis fixes (verified THIS session)
+- Q: Synthesis failed in bomb_ctrl? DECIDED: replaced loop-variable early-exit (`k = 64`) with a `found` flag; Vivado now converges. Reason: Synth 8-3380 loop condition does not converge.
+- Q: DRC multiple-driver on move_zero/ice_zero? DECIDED: removed continuous assignments in top and use sec_timer `.zero` outputs directly. Reason: MDRV-1.
+- Q: Vivado availability? DECIDED: use /Users/preaw/Documents/Preaw_Project-NT/vivado.sh (Docker vivado-base:2024.2, workspace mounted at /workspace). Reason: vivado not on PATH.
+- Build result: 0 errors, 0 critical warnings, WNS=8.341ns, build/top.bit generated. Flash: openFPGALoader -b nexys_a7_100 build/top.bit -> Load SRAM 100%, done 1 (SRAM volatile).

@@ -17,12 +17,14 @@ module bomb_ctrl (
     integer k;
     reg [5:0] newpos;
     reg exp_r;
+    reg found;
     always @(*) begin
         newpos = rand[5:0];
+        found = 1'b0;
         for (k = 0; k < 64; k = k + 1) begin
-            if (!occupied[(rand[5:0] + k[5:0]) & 6'd63]) begin
+            if (!found && !occupied[(rand[5:0] + k[5:0]) & 6'd63]) begin
                 newpos = (rand[5:0] + k[5:0]) & 6'd63;
-                k = 64;
+                found = 1'b1;
             end
         end
     end

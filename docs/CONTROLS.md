@@ -2,7 +2,7 @@
 
 ## Build status
 - Promised features implemented and simulated (23/23 testbenches PASS, verified 2026-11-21).
-- Vivado synthesis / board behaviour NOT VERIFIED (vivado not available in implementation env).
+- Vivado build VERIFIED 2026-11-21: 0 errors, WNS=8.341ns, bitstream flashed to SRAM. On-board behaviour not yet visually checked.
 
 ## Physical controls
 - SW[15]: reset game (FSM → INIT from any state).

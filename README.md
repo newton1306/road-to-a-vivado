@@ -20,12 +20,12 @@ bash scripts/run_tests.sh
 Expected: one `PASS <module>` line for all 23 testbenches, exit 0. `tb_game_full` uses fast ticks (`TICK_CYCLES=10`, `DEBOUNCE_CYCLES=4`) and covers F→D→C→B→A→WIN, bomb explosion + quiz right/wrong, ice melt, GAME OVER.
 
 ## Vivado build / flash
-Vivado was NOT available in the implementation environment (build and board behaviour NOT VERIFIED).
+Vivado is available via the Docker wrapper `/Users/preaw/Documents/Preaw_Project-NT/vivado.sh` (verified 2026-11-21: 0 errors, WNS=8.341ns, bitstream generated and flashed to SRAM).
 On a machine with Vivado 2024.2 and the board connected:
 ```
-vivado -mode batch -source scripts/build.tcl
-# check sim/timing.rpt: WNS must be >= 0
-vivado -mode batch -source scripts/program.tcl
+cd /Users/preaw/Documents/Preaw_Project-NT && ./vivado.sh -mode batch -source "Road to A (vivado game)/scripts/build.tcl"
+# check "Road to A (vivado game)/sim/timing.rpt": WNS must be >= 0
+/opt/homebrew/bin/openFPGALoader -b nexys_a7_100 "Road to A (vivado game)/build/top.bit"
 ```
 `build.tcl` reads all `rtl/*.v`, uses `-top top -part xc7a100tcsg324-1`, writes `build/top.bit`.
 
@@ -42,7 +42,7 @@ vivado -mode batch -source scripts/program.tcl
 - LED[4:0] grade progress, LED[13] ice, LED[14] bomb, LED[15] GAME_OVER (on) / WIN (blink).
 
 ## NOT VERIFIED
-- Vivado synthesis / WNS / bitstream generation (vivado not on PATH).
-- On-board VGA picture, button debounce, 7-seg, LEDs, JTAG flashing.
+- On-board visual/gameplay behaviour (bitstream loaded, not yet visually checked).
+- SRAM flash is volatile; reflash after power cycle.
 - clk_gen is a behavioural /4 divider stand-in; replace with the LAB10 MMCM version if the lab build requires it (see DECISIONS.md).
 - Stretch goals (rotate90, LD16 warning, PWM audio) not implemented.
