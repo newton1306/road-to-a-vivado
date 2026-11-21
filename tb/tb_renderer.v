@@ -20,6 +20,9 @@ module tb_renderer;
     reg [3:0] qa = 4'b1011, qb = 4'b0110, qans = 4'b1101;
     reg [1:0] qop = 2'd2;
     reg [6:0] quiz_time = 7'd12;
+    reg [9:0] mx = 10'd316, my = 10'd196;
+    reg m_act = 1'b0, dragging = 1'b0;
+    reg [1:0] dslot = 2'd0;
     wire [3:0] vr, vg, vb;
     wire hs_out, vs_out;
     reg fail = 0;
@@ -37,6 +40,7 @@ module tb_renderer;
         .tray_h0(th0), .tray_h1(th1), .tray_h2(th2),
         .score(score), .grade(grade), .move_time(move_time), .ice_time(ice_time), .rot_time(rot_time),
         .qa(qa), .qb(qb), .qop(qop), .qans(qans), .quiz_time(quiz_time), .final_grade(final_grade),
+        .mouse_x(mx), .mouse_y(my), .mouse_active(m_act), .dragging(dragging), .drag_slot(dslot),
         .vga_r(vr), .vga_g(vg), .vga_b(vb), .hs_out(hs_out), .vs_out(vs_out)
     );
 
@@ -85,6 +89,13 @@ module tb_renderer;
         @(posedge clk); @(posedge clk); #1;
         if (vr !== 4'd0 || vg !== 4'd0 || vb !== 4'd0) fail = 1;
         video_on = 1'b1;
+
+        // Check floating dragged block & arrow cursor
+        m_act = 1'b1; dragging = 1'b1; dslot = 2'd0; mx = 10'd316; my = 10'd196;
+        sample_px(10'd318, 10'd200); // interior white fill of cursor arrow
+        if (vr !== 4'hf || vg !== 4'hf || vb !== 4'hf) fail = 1;
+        sample_px(10'd300, 10'd180); // floating 32x32 tile (orange tc0=3'd4)
+        if (vr !== 4'hf || vg !== 4'h7 || vb !== 4'h2) fail = 1;
 
         if ($test$plusargs("DUMP")) begin
             for (frame_idx = 0; frame_idx < 5; frame_idx = frame_idx + 1) begin

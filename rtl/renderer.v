@@ -44,6 +44,11 @@ module renderer (
     input  wire [3:0] qans,
     input  wire [6:0] quiz_time,
     input  wire [2:0] final_grade,
+    input  wire [9:0] mouse_x,
+    input  wire [9:0] mouse_y,
+    input  wire mouse_active,
+    input  wire dragging,
+    input  wire [1:0] drag_slot,
     output reg  [3:0] vga_r,
     output reg  [3:0] vga_g,
     output reg  [3:0] vga_b,
@@ -765,13 +770,64 @@ module renderer (
     wire [6:0]  toy   = 7'd48 - {1'b0, th, 3'd0};
     wire [9:0]  sx_l  = x1 - sx0;
     wire [9:0]  sy_l  = y1 - 10'd346;
-    wire in_tshape_box = in_slot && !slot_off &&
+    wire in_tshape_box = in_slot && !slot_off && !(dragging && slot1 == drag_slot) &&
                          (sx_l >= {3'd0, tox}) && (sx_l < ({3'd0, tox} + {3'd0, tw, 4'd0})) &&
                          (sy_l >= {3'd0, toy}) && (sy_l < ({3'd0, toy} + {3'd0, th, 4'd0}));
     wire [9:0] tsx_rel = sx_l - {3'd0, tox};
     wire [9:0] tsy_rel = sy_l - {3'd0, toy};
     wire [4:0] tidx = tsy_rel[6:4] * 5'd5 + tsx_rel[6:4];
     wire tray_tile_on = in_tshape_box && tmask[tidx];
+
+    // Floating full-size 32x32 piece attached to mouse cursor during drag-and-drop
+    wire [24:0] dmask = (drag_slot == 2'd0) ? tray_mask0 : (drag_slot == 2'd1) ? tray_mask1 : tray_mask2;
+    wire [2:0]  dcol  = (drag_slot == 2'd0) ? tray_color0 : (drag_slot == 2'd1) ? tray_color1 : tray_color2;
+    wire [2:0]  dw    = (drag_slot == 2'd0) ? tray_w0 : (drag_slot == 2'd1) ? tray_w1 : tray_w2;
+    wire [2:0]  dh    = (drag_slot == 2'd0) ? tray_h0 : (drag_slot == 2'd1) ? tray_h1 : tray_h2;
+    wire signed [10:0] fx0 = $signed({1'b0, mouse_x}) - $signed({4'd0, dw, 4'd0});
+    wire signed [10:0] fy0 = $signed({1'b0, mouse_y}) - $signed({4'd0, dh, 4'd0});
+    wire signed [10:0] fdx = $signed({1'b0, x1}) - fx0;
+    wire signed [10:0] fdy = $signed({1'b0, y1}) - fy0;
+    wire in_drag_box = (scr1 == 3'd0) && dragging && !slot_used[drag_slot] &&
+                       (fdx >= 11'sd0) && (fdx < $signed({3'd0, dw, 5'd0})) &&
+                       (fdy >= 11'sd0) && (fdy < $signed({3'd0, dh, 5'd0}));
+    wire [4:0] drag_idx = fdy[7:5] * 5'd5 + fdx[7:5];
+    wire drag_tile_on = in_drag_box && dmask[drag_idx];
+
+    // Classic 12x16 arrow cursor bitmap (00=transparent, 01=outline, 10=white fill)
+    function [1:0] cursor_bmp;
+        input [3:0] cx;
+        input [3:0] cy;
+        reg [11:0] bd_row, fill_row;
+        begin
+            case (cy)
+                4'd0:  begin bd_row = 12'b100000000000; fill_row = 12'b000000000000; end
+                4'd1:  begin bd_row = 12'b110000000000; fill_row = 12'b000000000000; end
+                4'd2:  begin bd_row = 12'b101000000000; fill_row = 12'b010000000000; end
+                4'd3:  begin bd_row = 12'b100100000000; fill_row = 12'b011000000000; end
+                4'd4:  begin bd_row = 12'b100010000000; fill_row = 12'b011100000000; end
+                4'd5:  begin bd_row = 12'b100001000000; fill_row = 12'b011110000000; end
+                4'd6:  begin bd_row = 12'b100000100000; fill_row = 12'b011111000000; end
+                4'd7:  begin bd_row = 12'b100000010000; fill_row = 12'b011111100000; end
+                4'd8:  begin bd_row = 12'b100000001000; fill_row = 12'b011111110000; end
+                4'd9:  begin bd_row = 12'b100000000100; fill_row = 12'b011111111000; end
+                4'd10: begin bd_row = 12'b100000111100; fill_row = 12'b011111000000; end
+                4'd11: begin bd_row = 12'b100100100000; fill_row = 12'b011011000000; end
+                4'd12: begin bd_row = 12'b101010010000; fill_row = 12'b010001100000; end
+                4'd13: begin bd_row = 12'b110010010000; fill_row = 12'b000001100000; end
+                4'd14: begin bd_row = 12'b100001001000; fill_row = 12'b000000110000; end
+                4'd15: begin bd_row = 12'b000001111000; fill_row = 12'b000000000000; end
+            endcase
+            if (fill_row[4'd11 - cx]) cursor_bmp = 2'b10;
+            else if (bd_row[4'd11 - cx]) cursor_bmp = 2'b01;
+            else cursor_bmp = 2'b00;
+        end
+    endfunction
+
+    wire [10:0] cdx = {1'b0, x1} - {1'b0, mouse_x};
+    wire [10:0] cdy = {1'b0, y1} - {1'b0, mouse_y};
+    wire in_cursor_box = mouse_active && (x1 >= mouse_x) && (y1 >= mouse_y) &&
+                         (cdx < 11'd12) && (cdy < 11'd16);
+    wire [1:0] cursor_px = in_cursor_box ? cursor_bmp(cdx[3:0], cdy[3:0]) : 2'b00;
 
     // START screen card & decorative floating mini-blocks
     wire in_start_sh = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd86, 10'd54, 10'd565, 10'd442, 4'd10);
@@ -816,6 +872,8 @@ module renderer (
     wire quiz_bar_bg = in_quiz && (x1 >= 10'd136 && x1 < 10'd504 && y1 >= 10'd312 && y1 <= 10'd322);
     wire [9:0] qbar_w = {3'd0, quiz_time} * 10'd24; // 15*24 = 360
     wire quiz_bar_fg = quiz_bar_bg && ((x1 - 10'd136) < qbar_w);
+    wire quiz_cta    = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6);
+    wire quiz_cta_bd = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6, 3'd2);
     wire in_gbadge  = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4);
     wire gbadge_bd  = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4, 3'd2);
 
@@ -974,6 +1032,7 @@ module renderer (
                 else rgb = sw_is_on ? 12'h295 : 12'h346;
             end
             if (quiz_bar_bg) rgb = quiz_bar_fg ? ((quiz_time > 7'd5) ? 12'h3d8 : 12'he45) : 12'h013;
+            if (quiz_cta)    rgb = quiz_cta_bd ? 12'hff8 : 12'h295;
         end
 
         // GAME OVER screen
@@ -1020,6 +1079,14 @@ module renderer (
             else if (scr1 == 3'd3) rgb = 12'hf77;
             else rgb = 12'hfff;
         end
+
+        // Floating dragged piece sits cleanly above UI before pointer cursor
+        if (drag_tile_on)
+            rgb = bb_tile(dcol, fdx[4:0], fdy[4:0], 6'd32, 3'd3);
+
+        // Mouse arrow cursor overlay (topmost)
+        if (cursor_px == 2'b01) rgb = 12'h012;
+        else if (cursor_px == 2'b10) rgb = 12'hfff;
     end
 
     always @(posedge clk or negedge rst_n) begin

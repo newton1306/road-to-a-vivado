@@ -3,6 +3,10 @@ module tb_game_full;
     reg CPU_RESETN = 1;
     reg BTNU = 0, BTND = 0, BTNL = 0, BTNR = 0, BTNC = 0;
     reg [15:0] SW = 16'd0;
+    tri1 PS2_CLK, PS2_DATA;
+    reg dev_clk_low = 0, dev_data_low = 0;
+    assign PS2_CLK  = dev_clk_low  ? 1'b0 : 1'bz;
+    assign PS2_DATA = dev_data_low ? 1'b0 : 1'bz;
     wire [3:0] VGA_R, VGA_G, VGA_B;
     wire VGA_HS, VGA_VS;
     wire [7:0] AN;
@@ -16,7 +20,8 @@ module tb_game_full;
     top dut (
         .CLK100MHZ(CLK), .CPU_RESETN(CPU_RESETN),
         .BTNU(BTNU), .BTND(BTND), .BTNL(BTNL), .BTNR(BTNR), .BTNC(BTNC),
-        .SW(SW), .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_HS(VGA_HS), .VGA_VS(VGA_VS),
+        .SW(SW), .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
+        .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_HS(VGA_HS), .VGA_VS(VGA_VS),
         .AN(AN), .CA(CA), .CB(CB), .CC(CC), .CD(CD), .CE(CE), .CF(CF), .CG(CG), .DP(DP),
         .LED(LED), .LED16_R(LED16_R), .LED16_G(LED16_G), .LED16_B(LED16_B),
         .AUD_PWM(AUD_PWM), .AUD_SD(AUD_SD)
@@ -24,7 +29,68 @@ module tb_game_full;
     defparam dut.u_in.DEBOUNCE_CYCLES = 4;
     defparam dut.u_tick.TICK_CYCLES = 100;
     defparam dut.u_seg.DIV = 8;
+    defparam dut.u_mouse.INIT_WAIT = 10;
+    defparam dut.u_mouse.INHIBIT_CYCLES = 16;
+    defparam dut.u_mouse.RETRY_WAIT = 20;
+    defparam dut.u_mouse.PKT_TIMEOUT = 400;
     always #5 CLK = ~CLK;
+
+    task ps2_recv_f4;
+        integer k;
+        begin
+            wait (dut.u_mouse.st === 3'd1);
+            wait (PS2_CLK === 1'b0);
+            wait (PS2_CLK === 1'b1 && PS2_DATA === 1'b0);
+            repeat (60) @(posedge CLK);
+            for (k = 0; k < 10; k = k + 1) begin
+                dev_clk_low = 1; repeat (64) @(posedge CLK);
+                dev_clk_low = 0; repeat (64) @(posedge CLK);
+            end
+            dev_data_low = 1; repeat (20) @(posedge CLK);
+            dev_clk_low = 1; repeat (64) @(posedge CLK);
+            dev_clk_low = 0; dev_data_low = 0;
+            repeat (60) @(posedge CLK);
+        end
+    endtask
+
+    task ps2_send_byte;
+        input [7:0] d;
+        reg par;
+        integer k;
+        begin
+            par = ~(^d);
+            dev_data_low = 1; repeat (24) @(posedge CLK);
+            dev_clk_low = 1; repeat (64) @(posedge CLK);
+            dev_clk_low = 0; repeat (64) @(posedge CLK);
+            for (k = 0; k < 8; k = k + 1) begin
+                dev_data_low = ~d[k]; repeat (12) @(posedge CLK);
+                dev_clk_low = 1; repeat (64) @(posedge CLK);
+                dev_clk_low = 0; repeat (64) @(posedge CLK);
+            end
+            dev_data_low = ~par; repeat (12) @(posedge CLK);
+            dev_clk_low = 1; repeat (64) @(posedge CLK);
+            dev_clk_low = 0; repeat (64) @(posedge CLK);
+            dev_data_low = 0; repeat (12) @(posedge CLK);
+            dev_clk_low = 1; repeat (64) @(posedge CLK);
+            dev_clk_low = 0; repeat (64) @(posedge CLK);
+        end
+    endtask
+
+    task ps2_move_step;
+        input left_btn;
+        input signed [8:0] dx;
+        input signed [8:0] dy_screen;
+        reg signed [8:0] dy_ps2;
+        reg [7:0] b0;
+        begin
+            dy_ps2 = -dy_screen;
+            b0 = {1'b0, 1'b0, dy_ps2[8], dx[8], 1'b1, 1'b0, 1'b0, left_btn};
+            ps2_send_byte(b0);
+            ps2_send_byte(dx[7:0]);
+            ps2_send_byte(dy_ps2[7:0]);
+            repeat (20) @(posedge CLK);
+        end
+    endtask
 
     task step; begin @(posedge CLK); #1; end endtask
 
@@ -45,9 +111,9 @@ module tb_game_full;
     end endtask
 
     task reset_game; input [2:0] g; begin
-        SW = 16'd0; SW[14:12] = g;
-        repeat (12) step;
-        SW[15] = 1'b1; repeat (16) step; SW[15] = 1'b0;
+        SW = 16'd0;
+        SW[15 - g] = 1'b1;
+        CPU_RESETN = 1'b0; repeat (16) step; CPU_RESETN = 1'b1;
         repeat (16) step;
         wait_state(5'd13, 100);
         press_btn(3'd4);
@@ -209,7 +275,7 @@ module tb_game_full;
         release dut.u_score.score;
         press_btn(3'd4); wait_state(5'd13, 81);
 
-        SW[14:12] = 3'd0; press_btn(3'd4); wait_state(5'd1, 82);
+        SW = 16'd0; SW[15] = 1'b1; repeat (8) step; press_btn(3'd4); wait_state(5'd1, 82);
         force dut.u_score.score = 14'd160;
         SW[1:0] = 2'd0; move_to(3'd0, 3'd0); press_btn(3'd4); wait_state(5'd1, 83);
         release dut.u_score.score;
@@ -223,11 +289,39 @@ module tb_game_full;
         if (dut.u_gc.final_grade !== 3'd1 || LED[15] !== 1'b1) begin ok = 0; if (fail_id == 0) fail_id = 86; end
         release dut.ghost_fits;
         press_btn(3'd4); wait_state(5'd13, 87);
-        SW[14:12] = 3'd2;
+        SW = 16'd0; SW[13] = 1'b1; // Grade C (400)
         repeat (16) step;
         press_btn(3'd4); wait_state(5'd1, 88);
         if (dut.occupied !== 64'd0 || dut.grade !== 3'd2 || dut.score !== 14'd400) begin
             ok = 0; if (fail_id == 0) fail_id = 89;
+        end
+
+        // 7. End-to-end PS/2 Mouse drag-and-drop from Tray Slot 0 onto Board (2,2) + Demo jump switches
+        reset_game(3'd0);
+        force dut.u_gc.tray0 = 4'd9; // 1x1 block in Slot 0
+        ps2_recv_f4();
+        ps2_send_byte(8'hFA);
+        repeat (20) @(posedge CLK);
+        // Move cursor from center (320, 240) to Slot 0 (208, 390): dx=-112, dy=+150 screen
+        ps2_move_step(1'b0, -9'sd112, 9'sd150);
+        // Press left button to grab Slot 0
+        ps2_move_step(1'b1, 9'sd0, 9'sd0);
+        if (!dut.u_gc.dragging || dut.u_gc.drag_slot !== 2'd0) begin ok = 0; if (fail_id == 0) fail_id = 90; end
+        // Drag from (208, 390) to Board cell (col=2, row=2) center (272, 144): dx=+64, dy=-246
+        ps2_move_step(1'b1, 9'sd64, -9'sd120);
+        ps2_move_step(1'b1, 9'sd0,  -9'sd126);
+        // Release left button to place on board (2,2) -> cell 2*8+2 = 18
+        ps2_move_step(1'b0, 9'sd0, 9'sd0);
+        wait_state(5'd1, 91);
+        if (dut.occupied[18] !== 1'b1 || dut.score !== 14'd1) begin ok = 0; if (fail_id == 0) fail_id = 92; end
+        release dut.u_gc.tray0;
+
+        // Flip SW[11] UP mid-game -> instant demo jump to Grade A (1200) with clean board
+        SW[11] = 1'b1;
+        repeat (40) step;
+        wait_state(5'd1, 93);
+        if (dut.grade !== 3'd4 || dut.score !== 14'd1200 || dut.occupied !== 64'd0) begin
+            ok = 0; if (fail_id == 0) fail_id = 94;
         end
 
         if (ok) $display("PASS game_full");

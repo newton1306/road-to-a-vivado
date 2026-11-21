@@ -93,6 +93,10 @@ set_property -dict { PACKAGE_PIN B12 IOSTANDARD LVCMOS33 } [get_ports { VGA_VS }
 set_property -dict { PACKAGE_PIN A11 IOSTANDARD LVCMOS33 } [get_ports { AUD_PWM }]
 set_property -dict { PACKAGE_PIN D12 IOSTANDARD LVCMOS33 } [get_ports { AUD_SD }]
 
+## USB-HID Mouse (PIC24 PS/2 emulation)
+set_property -dict { PACKAGE_PIN F4 IOSTANDARD LVCMOS33 PULLUP true } [get_ports { PS2_CLK }]
+set_property -dict { PACKAGE_PIN B2 IOSTANDARD LVCMOS33 PULLUP true } [get_ports { PS2_DATA }]
+
 ## False Paths for Human I/O & Slow Peripherals
-set_false_path -from [get_ports { CPU_RESETN BTNC BTNU BTND BTNL BTNR SW[*] }]
-set_false_path -to   [get_ports { LED[*] LED16_* AN[*] CA CB CC CD CE CF CG DP AUD_PWM AUD_SD }]
+set_false_path -from [get_ports { CPU_RESETN BTNC BTNU BTND BTNL BTNR SW[*] PS2_CLK PS2_DATA }]
+set_false_path -to   [get_ports { LED[*] LED16_* AN[*] CA CB CC CD CE CF CG DP AUD_PWM AUD_SD PS2_CLK PS2_DATA }]

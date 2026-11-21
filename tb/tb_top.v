@@ -3,6 +3,7 @@ module tb_top;
     reg CPU_RESETN = 1;
     reg BTNU = 0, BTND = 0, BTNL = 0, BTNR = 0, BTNC = 0;
     reg [15:0] SW = 16'd0;
+    tri1 PS2_CLK, PS2_DATA;
     wire [3:0] VGA_R, VGA_G, VGA_B;
     wire VGA_HS, VGA_VS;
     wire [7:0] AN;
@@ -16,6 +17,7 @@ module tb_top;
     top dut (
         .CLK100MHZ(CLK100MHZ), .CPU_RESETN(CPU_RESETN),
         .BTNU(BTNU), .BTND(BTND), .BTNL(BTNL), .BTNR(BTNR), .BTNC(BTNC), .SW(SW),
+        .PS2_CLK(PS2_CLK), .PS2_DATA(PS2_DATA),
         .VGA_R(VGA_R), .VGA_G(VGA_G), .VGA_B(VGA_B), .VGA_HS(VGA_HS), .VGA_VS(VGA_VS),
         .AN(AN), .CA(CA), .CB(CB), .CC(CC), .CD(CD), .CE(CE), .CF(CF), .CG(CG), .DP(DP),
         .LED(LED), .LED16_R(LED16_R), .LED16_G(LED16_G), .LED16_B(LED16_B),
@@ -28,11 +30,11 @@ module tb_top;
     always #5 CLK100MHZ = ~CLK100MHZ;
     initial begin
         SW = 16'd0; BTNU = 0; saw_hs_low = 0;
-        SW[14:12] = 3'd3;
+        SW[12] = 1'b1; // Grade B (3'd3, score 750)
         repeat (6) @(posedge CLK100MHZ);
-        SW[15] = 1'b1;
+        CPU_RESETN = 1'b0;
         repeat (16) @(posedge CLK100MHZ);
-        SW[15] = 1'b0;
+        CPU_RESETN = 1'b1;
         repeat (20) @(posedge CLK100MHZ);
         if (dut.u_gc.state !== 5'd13) fail = 1;
 
@@ -43,7 +45,26 @@ module tb_top;
         while (dut.u_gc.state !== 5'd1 && guard < 400) begin
             @(posedge CLK100MHZ); guard = guard + 1;
         end
-        if (dut.u_gc.state !== 5'd1) fail = 1;
+        if (dut.u_gc.state !== 5'd1 || LED[4:0] !== 5'h0f || dut.score !== 14'd750) fail = 1;
+
+        // Flip SW[15] UP mid-game: must NOT reset to S_START, must jump to Grade F (score 0)!
+        SW[15] = 1'b1;
+        repeat (60) @(posedge CLK100MHZ);
+        if (dut.u_gc.state == 5'd13 || dut.grade !== 3'd0 || dut.score !== 14'd0) fail = 1;
+        // Flip SW[11] UP mid-game -> Grade A (score 1200)
+        SW[11] = 1'b1;
+        repeat (60) @(posedge CLK100MHZ);
+        if (dut.grade !== 3'd4 || dut.score !== 14'd1200) fail = 1;
+        // Flip SW[13] UP mid-game -> Grade C (score 400)
+        SW[13] = 1'b1;
+        repeat (60) @(posedge CLK100MHZ);
+        if (dut.grade !== 3'd2 || dut.score !== 14'd400) fail = 1;
+
+        // Jump back to Grade B for LED check
+        SW = 16'd0;
+        repeat (10) @(posedge CLK100MHZ);
+        SW[12] = 1'b1;
+        repeat (60) @(posedge CLK100MHZ);
 
         SW[3:0] = 4'h5;
         BTNU = 1'b1;
@@ -55,7 +76,7 @@ module tb_top;
             if (VGA_HS == 1'b0) saw_hs_low = 1'b1;
         end
         if (LED[4:0] !== 5'h0f || !saw_hs_low || fail)
-            $display("FAIL top: grade_led=%b hs=%b fail=%b", LED[4:0], saw_hs_low, fail);
+            $display("FAIL top: grade_led=%b hs=%b fail=%b state=%0d score=%0d", LED[4:0], saw_hs_low, fail, dut.u_gc.state, dut.score);
         else begin
             CPU_RESETN = 1'b0;
             repeat (16) @(posedge CLK100MHZ);

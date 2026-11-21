@@ -85,3 +85,13 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
   - Added 3D beveled jewel tiles, centered tray shapes (`shape_rom` `width`/`height`), frosted ice overlay preserving block colors, bomb sprite with centered countdown digit, visual `SW[3:0]` quiz switches, `ICE HOLDS LINE!` / `ROTATE IN Xs!` alerts, Professor + Trophy WIN screen, and decorative START blocks.
 - **Stretch goals implemented:** Grade A 90-degree CW board/ice/bomb rotation every 40s (`S_ROTATE`, 3s warning), `LED16_R` bomb warning (`<= 2` moves), and `audio_sfx.v` PWM mono SFX (`AUD_PWM`/`AUD_SD`, mute on `SW[11]`).
 - **Tooling note:** Parentheses in workspace folder `(GAME) Road to A` break Xilinx `.bat` wrappers when `PWD` matches it, so `scripts/run_xsim_tests.ps1` runs from `D:\vivado_tmp\road_sim` with `TEMP/TMP` on `D:\vivado_tmp`.
+
+## 2026-11-21 — Primary USB Mouse Drag-and-Drop, CPU-only Reset, and SW[15:11] Demo Cheats
+- **USB Mouse Control (`ps2_mouse.v` on `PS2_CLK` F4 / `PS2_DATA` B2):**
+  - Implemented open-drain `0xF4` Enable Data Reporting host init + BAT auto-retry + 3-byte packet parser (9-bit PS/2 sign extension `{pkt_b0[4], pkt_b1}` and `{pkt_b0[5], rx_byte}`), clamped to `640x480`.
+  - Primary tray-to-board drag-and-drop: pressing left button on a tray slot lifts it (`dragging=1`, `drag_slot`, `sel_idx` auto-selected), renders a floating full-size `32x32` Block Blast shape centered under a `12x16` arrow cursor while snapping the live green/red ghost preview on the 8x8 board, and places cleanly on left release (`drop_pending` waits 1 clk for combinational `placement_check`). Physical `BTNU/D/L/R/C` + `SW[1:0]` remain functional (flipping `SW[1:0]` takes `eff_sel`).
+  - Also enabled mouse clicks for `START` / `GAME OVER` / `WIN`, clicking `QUIZ` visual switches (`quiz_mouse_xor ^ SW[3:0]`), and clicking the `QUIZ` submit button pill (or right-clicking to submit/cancel drag/cycle unused slot).
+- **Reset & Switch Reassignment:**
+  - Removed `SW[15]` reset (`CPU_RESETN` on pin `C12` is now the sole hardware reset).
+  - Mapped `SW[15:11]` as Demo Cheat switches (`SW[15]=F`, `SW[14]=D`, `SW[13]=C`, `SW[12]=B`, `SW[11]=A`): selects starting grade on `START` and triggers an immediate `demo_jump` (via rising-edge priority + `quiz_clear`) to that stage from any active screen (`PLAY`/`QUIZ`/`GAME OVER`/`WIN`).
+  - Moved PWM audio mute from `SW[11]` to **`SW[10]`**.

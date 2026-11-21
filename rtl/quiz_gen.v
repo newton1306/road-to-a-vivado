@@ -2,6 +2,7 @@ module quiz_gen #(parameter QUIZ_SEC = 15) (
     input  wire clk,
     input  wire rst_n,
     input  wire start,
+    input  wire clear,
     input  wire submit,
     input  wire tick,
     input  wire [15:0] rand,
@@ -33,7 +34,9 @@ module quiz_gen #(parameter QUIZ_SEC = 15) (
             correct <= 1'b0;
             wrong <= 1'b0;
             timeout <= 1'b0;
-            if (start) begin
+            if (clear) begin
+                active <= 1'b0;
+            end else if (start) begin
                 a <= na; b <= nb; op <= nop; result <= nres;
                 time_left <= QUIZ_SEC[6:0];
                 active <= 1'b1;

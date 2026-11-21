@@ -7,6 +7,8 @@ module top (
     input  wire BTNR,
     input  wire BTNC,
     input  wire [15:0] SW,
+    inout  wire PS2_CLK,
+    inout  wire PS2_DATA,
     output wire [3:0] VGA_R,
     output wire [3:0] VGA_G,
     output wire [3:0] VGA_B,
@@ -31,7 +33,7 @@ module top (
     reg [15:0] sw_s0 = 16'd0, sw_s1 = 16'd0;
     reg [2:0]  vga_rst_sr = 3'b000;
     reg [2:0]  game_rst_sr = 3'b000;
-    wire raw_game_rst_n = CPU_RESETN & ~SW[15] & locked;
+    wire raw_game_rst_n = CPU_RESETN & locked;
 
     always @(posedge clk or negedge locked) begin
         if (!locked) begin
@@ -72,9 +74,56 @@ module top (
     wire [13:0] gc_score_load_val, gc_score_add_amt, gc_score_sub_amt;
     wire gc_freeze_trigger, gc_bomb_trigger, gc_bomb_finish, gc_bomb_move_pulse, gc_quiz_start, gc_lfsr_advance;
     wire gc_move_load, gc_move_en, gc_ice_load, gc_ice_en, gc_rot_load, gc_rot_en, gc_start_load;
+    wire gc_dragging, gc_quiz_clear, gc_quiz_click_submit;
+    wire [1:0] gc_drag_slot;
     wire [3:0] gc_tray0, gc_tray1, gc_tray2;
     wire sfx_move, sfx_place, sfx_clear, sfx_defuse, sfx_explode;
     wire sfx_quiz_ok, sfx_quiz_bad, sfx_promote, sfx_win, sfx_gameover;
+
+    // Demo cheat switches SW[15:11] -> F(15), D(14), C(13), B(12), A(11)
+    reg [4:0] demo_sw_prev = 5'd0;
+    reg [2:0] demo_grade_reg = 3'd0;
+    reg       demo_jump = 1'b0;
+    wire [4:0] demo_sw_rise = sw_s1[15:11] & ~demo_sw_prev;
+    wire [2:0] demo_prio = sw_s1[15] ? 3'd0 :
+                           sw_s1[14] ? 3'd1 :
+                           sw_s1[13] ? 3'd2 :
+                           sw_s1[12] ? 3'd3 :
+                           sw_s1[11] ? 3'd4 : 3'd0;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            demo_sw_prev   <= 5'd0;
+            demo_grade_reg <= 3'd0;
+            demo_jump      <= 1'b0;
+        end else begin
+            demo_sw_prev <= sw_s1[15:11];
+            demo_jump    <= 1'b0;
+            if (demo_sw_rise != 5'd0) begin
+                demo_jump <= 1'b1;
+                if      (demo_sw_rise[4]) demo_grade_reg <= 3'd0;
+                else if (demo_sw_rise[3]) demo_grade_reg <= 3'd1;
+                else if (demo_sw_rise[2]) demo_grade_reg <= 3'd2;
+                else if (demo_sw_rise[1]) demo_grade_reg <= 3'd3;
+                else                      demo_grade_reg <= 3'd4;
+            end else if (sw_s1[15:11] == 5'd0) begin
+                demo_grade_reg <= 3'd0;
+            end else if (!sw_s1[5'd15 - {2'd0, demo_grade_reg}]) begin
+                demo_grade_reg <= demo_prio;
+            end
+        end
+    end
+
+    wire [9:0] mouse_x, mouse_y;
+    wire mouse_btn_left, mouse_btn_right;
+    wire mouse_left_press, mouse_left_release, mouse_right_press, mouse_active;
+    ps2_mouse u_mouse(
+        .clk(clk), .rst_n(vga_rst_n),
+        .ps2_clk(PS2_CLK), .ps2_data(PS2_DATA),
+        .mouse_x(mouse_x), .mouse_y(mouse_y),
+        .btn_left(mouse_btn_left), .btn_right(mouse_btn_right),
+        .left_press(mouse_left_press), .left_release(mouse_left_release),
+        .right_press(mouse_right_press), .mouse_active(mouse_active)
+    );
 
     wire [4:0] pulse;
     wire tick;
@@ -125,7 +174,7 @@ module top (
 
     level_ctrl u_level(
         .clk(clk), .rst_n(rst_n), .chk_en(gc_lvl_chk_en), .demote_en(gc_lvl_demote_en),
-        .start_load(gc_start_load), .start_grade(sw_s1[14:12]), .score(score),
+        .start_load(gc_start_load), .start_grade(demo_grade_reg), .score(score),
         .grade(grade), .floor(floor_score), .move_en(move_en_lvl), .ice_en(ice_en_lvl), .bomb_en(bomb_en_lvl)
     );
 
@@ -175,7 +224,8 @@ module top (
     wire [2:0] pc_col = (gc_state == 5'd10) ? gc_check_col : gc_cursor_col;
     wire [2:0] pc_row = (gc_state == 5'd10) ? gc_check_row : gc_cursor_row;
     wire [3:0] pc_idx = (pc_sel == 2'd0) ? gc_tray0 : (pc_sel == 2'd1) ? gc_tray1 : gc_tray2;
-    shape_rom u_sel(.idx(pc_idx), .mask(pc_mask), .color(pc_color), .width(), .height());
+    wire [2:0]  pc_w, pc_h;
+    shape_rom u_sel(.idx(pc_idx), .mask(pc_mask), .color(pc_color), .width(pc_w), .height(pc_h));
     placement_check u_pc(
         .shape_mask(pc_mask), .cursor_col(pc_col), .cursor_row(pc_row),
         .occupied(occupied), .placed_mask(ghost_mask), .fits(ghost_fits)
@@ -195,9 +245,20 @@ module top (
         .defused(bomb_defused), .exploded(bomb_exploded)
     );
 
+    reg [3:0] quiz_mouse_xor = 4'd0;
+    wire [1:0] quiz_sw_col = (mouse_x < 10'd288) ? 2'd0 : (mouse_x < 10'd320) ? 2'd1 : (mouse_x < 10'd352) ? 2'd2 : 2'd3;
+    wire hit_quiz_sw = (gc_state == 5'd6) && mouse_left_press &&
+                       (mouse_y >= 10'd210 && mouse_y <= 10'd265 && mouse_x >= 10'd256 && mouse_x < 10'd384);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) quiz_mouse_xor <= 4'd0;
+        else if (gc_quiz_start || gc_quiz_clear) quiz_mouse_xor <= 4'd0;
+        else if (hit_quiz_sw) quiz_mouse_xor[2'd3 - quiz_sw_col] <= ~quiz_mouse_xor[2'd3 - quiz_sw_col];
+    end
+    wire [3:0] eff_qans = sw_s1[3:0] ^ quiz_mouse_xor;
+
     quiz_gen #(.QUIZ_SEC(15)) u_quiz(
-        .clk(clk), .rst_n(rst_n), .start(gc_quiz_start),
-        .submit(pulse[4] && (gc_state == 5'd6)), .tick(tick), .rand(rnd), .ans(sw_s1[3:0]),
+        .clk(clk), .rst_n(rst_n), .start(gc_quiz_start), .clear(gc_quiz_clear),
+        .submit((pulse[4] || gc_quiz_click_submit) && (gc_state == 5'd6)), .tick(tick), .rand(rnd), .ans(eff_qans),
         .active(quiz_active), .a(qa), .b(qb), .op(qop), .result(qresult),
         .time_left(quiz_time), .correct(quiz_correct), .wrong(quiz_wrong), .timeout(quiz_timeout)
     );
@@ -205,7 +266,10 @@ module top (
     game_ctrl u_gc(
         .clk(clk), .rst_n(rst_n), .tick(tick),
         .pulse_u(pulse[0]), .pulse_d(pulse[2]), .pulse_l(pulse[1]), .pulse_r(pulse[3]), .pulse_c(pulse[4]),
-        .sel_sw(sw_s1[1:0]), .ans_sw(sw_s1[3:0]), .start_grade(sw_s1[14:12]),
+        .sel_sw(sw_s1[1:0]), .ans_sw(eff_qans), .start_grade(demo_grade_reg), .demo_jump(demo_jump),
+        .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_btn_left(mouse_btn_left),
+        .mouse_left_press(mouse_left_press), .mouse_left_release(mouse_left_release),
+        .mouse_right_press(mouse_right_press), .drag_w(pc_w), .drag_h(pc_h),
         .ghost_mask(ghost_mask), .ghost_fits(ghost_fits), .sel_shape_color(pc_color),
         .clear_mask(line_mask), .n_clear(n_clear), .occupied(occupied), .ice(ice),
         .freeze_mask(freeze_mask), .freeze_valid(freeze_valid), .freeze_done(freeze_done),
@@ -216,6 +280,8 @@ module top (
         .score(score), .grade(grade), .rand(rnd),
         .state(gc_state), .cursor_col(gc_cursor_col), .cursor_row(gc_cursor_row),
         .slot_used(gc_slot_used), .sel_idx(gc_sel_idx),
+        .dragging(gc_dragging), .drag_slot(gc_drag_slot),
+        .quiz_clear(gc_quiz_clear), .quiz_click_submit(gc_quiz_click_submit),
         .place_en(gc_place_en), .place_color(gc_place_color),
         .clear_en(gc_clear_en), .clear_mask_out(gc_clear_mask_out),
         .melt_en(gc_melt_en), .ice_set_en(gc_ice_set_en), .explode_en(gc_explode_en), .rotate_en(gc_rotate_en),
@@ -250,7 +316,7 @@ module top (
         .occupied(occupied), .color(cell_color), .ice(ice),
         .ghost_mask(ghost_mask), .ghost_fits(ghost_fits), .ice_blocking(ice_blocking),
         .bomb_active(bomb_active), .bomb_pos(bomb_pos), .bomb_count(bomb_count),
-        .sel_sw(sw_s1[1:0]), .slot_used(gc_slot_used),
+        .sel_sw(gc_sel_idx), .slot_used(gc_slot_used),
         .cursor_col(gc_cursor_col), .cursor_row(gc_cursor_row),
         .tray_mask0(tray_mask0), .tray_mask1(tray_mask1), .tray_mask2(tray_mask2),
         .tray_color0(tray_col0), .tray_color1(tray_col1), .tray_color2(tray_col2),
@@ -258,8 +324,10 @@ module top (
         .tray_h0(tray_h0), .tray_h1(tray_h1), .tray_h2(tray_h2),
         .score(score), .grade(grade),
         .move_time(move_val[5:0]), .ice_time(ice_val[5:0]), .rot_time(rot_val[5:0]),
-        .qa(qa), .qb(qb), .qop(qop), .qans(sw_s1[3:0]), .quiz_time(quiz_time),
+        .qa(qa), .qb(qb), .qop(qop), .qans(eff_qans), .quiz_time(quiz_time),
         .final_grade(gc_final_grade),
+        .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_active(mouse_active),
+        .dragging(gc_dragging), .drag_slot(gc_drag_slot),
         .vga_r(VGA_R), .vga_g(VGA_G), .vga_b(VGA_B),
         .hs_out(VGA_HS), .vs_out(VGA_VS)
     );
@@ -274,7 +342,7 @@ module top (
     assign CE = seg_ce; assign CF = seg_cf; assign CG = seg_cg; assign DP = seg_dp;
 
     audio_sfx u_audio(
-        .clk(clk), .rst_n(rst_n), .mute(sw_s1[11]),
+        .clk(clk), .rst_n(rst_n), .mute(sw_s1[10]),
         .sfx_move(sfx_move), .sfx_place(sfx_place), .sfx_clear(sfx_clear),
         .sfx_defuse(sfx_defuse), .sfx_explode(sfx_explode),
         .sfx_quiz_ok(sfx_quiz_ok), .sfx_quiz_bad(sfx_quiz_bad),

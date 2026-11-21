@@ -72,8 +72,13 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `clk`, `rst_n`, `trigger` (spawn), `finish` (deactivate after explode), `rotate_en` (90 deg CW pos), `occupied[63:0]`, `rand[15:0]`, `move_pulse`, `clear_mask[63:0]`, `clear_valid`
 - out: `active`, `pos[5:0]`, `count[3:0]` (8 down to 0), `defused` (combinational), `exploded` (combinational: `active && count==0 && !defused`)
 
+## ps2_mouse #(INIT_WAIT=3750000, INHIBIT_CYCLES=3000, RETRY_WAIT=6250000, PKT_TIMEOUT=250000)
+- in: `clk`, `rst_n`
+- inout: `ps2_clk`, `ps2_data` (open-drain; onboard PIC24 USB-HID Boot Mouse bridge)
+- out: `mouse_x[9:0]` (0..639), `mouse_y[9:0]` (0..479), `btn_left`, `btn_right`, `left_press`, `left_release`, `right_press`, `mouse_active`
+
 ## quiz_gen #(QUIZ_SEC=15)
-- in: `clk`, `rst_n`, `start`, `submit`, `tick`, `rand[15:0]`, `ans[3:0]`
+- in: `clk`, `rst_n`, `start`, `clear`, `submit`, `tick`, `rand[15:0]`, `ans[3:0]`
 - out: `active`, `a[3:0]`, `b[3:0]`, `op[1:0]`, `result[3:0]`, `time_left[6:0]`, `correct`, `wrong`, `timeout`
 
 ## vga_sync
@@ -92,6 +97,7 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `tray_mask0/1/2[24:0]`, `tray_color0/1/2[2:0]`, `tray_w0/1/2[2:0]`, `tray_h0/1/2[2:0]`
 - in: `score[13:0]`, `grade[2:0]`, `move_time[5:0]`, `ice_time[5:0]`, `rot_time[5:0]`
 - in: `qa[3:0]`, `qb[3:0]`, `qop[1:0]`, `qans[3:0]`, `quiz_time[6:0]`, `final_grade[2:0]`
+- in: `mouse_x[9:0]`, `mouse_y[9:0]`, `mouse_active`, `dragging`, `drag_slot[1:0]`
 - out: `vga_r[3:0]`, `vga_g[3:0]`, `vga_b[3:0]`, `hs_out`, `vs_out` (all registered & pipeline-aligned)
 
 ## bin2bcd (combinational, double dabble)
@@ -109,8 +115,10 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 
 ## game_ctrl (main FSM — only writer of game state)
 - 17 states (`[4:0]`): 0=INIT .. 15=WIN, 16=ROTATE.
+- Handles primary mouse drag-and-drop (`mouse_x/y`, `mouse_btn_left`, `mouse_left_press/release`, `mouse_right_press`, `drag_w/h` -> `dragging`, `drag_slot`, `sel_idx`), `demo_jump` override (`SW[15:11]` F..A), quiz mouse submit (`quiz_click_submit`) & abort (`quiz_clear`), plus full `BTNU/D/L/R/C` + `SW[1:0]` support.
 - Handles INIT (2-cycle clear), PLAY, PLACE, CLEAR (defuse+50), BOMB, EXPLODE, QUIZ, HAZARD, LEVEL (win/refill/promote), REFILL, CHECK (192-cycle game-over scan + final_grade latch), TIMEOUT, MELT (reload ice_timer), ROTATE (90 deg CW in Grade A every 40s), START, GAME_OVER, WIN.
 
 ## top
-- in: `CLK100MHZ`, `CPU_RESETN`, `BTNU/D/L/R/C`, `SW[15:0]`
+- in: `CLK100MHZ`, `CPU_RESETN`, `BTNU/D/L/R/C`, `SW[15:0]` (`SW[15:11]`=demo F..A, `SW[10]`=mute, `SW[3:0]`=quiz, `SW[1:0]`=tray backup)
+- inout: `PS2_CLK`, `PS2_DATA` (USB-HID mouse via PIC24)
 - out: `VGA_R/G/B[3:0]`, `VGA_HS`, `VGA_VS`, `AN[7:0]`, `CA..CG`, `DP`, `LED[15:0]`, `LED16_R`, `LED16_G`, `LED16_B`, `AUD_PWM`, `AUD_SD`

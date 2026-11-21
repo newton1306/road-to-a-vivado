@@ -10,6 +10,15 @@ module game_ctrl (
     input  wire [1:0] sel_sw,
     input  wire [3:0] ans_sw,
     input  wire [2:0] start_grade,
+    input  wire demo_jump,
+    input  wire [9:0] mouse_x,
+    input  wire [9:0] mouse_y,
+    input  wire mouse_btn_left,
+    input  wire mouse_left_press,
+    input  wire mouse_left_release,
+    input  wire mouse_right_press,
+    input  wire [2:0] drag_w,
+    input  wire [2:0] drag_h,
     input  wire [63:0] ghost_mask,
     input  wire ghost_fits,
     input  wire [2:0] sel_shape_color,
@@ -39,6 +48,10 @@ module game_ctrl (
     output reg  [2:0] cursor_row,
     output reg  [2:0] slot_used,
     output reg  [1:0] sel_idx,
+    output reg  dragging,
+    output reg  [1:0] drag_slot,
+    output reg  quiz_clear,
+    output reg  quiz_click_submit,
     output reg  place_en,
     output reg  [2:0] place_color,
     output reg  clear_en,
@@ -97,6 +110,8 @@ module game_ctrl (
     reg [1:0] haz_step;
     reg [5:0] move_count;
     reg [5:0] bombs_since;
+    reg [1:0] prev_sel_sw;
+    reg drop_pending;
     integer i;
     reg [13:0] pop;
     reg [13:0] line_pts;
@@ -106,6 +121,20 @@ module game_ctrl (
 
     wire [2:0] safe_start = (start_grade > 3'd4) ? 3'd4 : start_grade;
     wire has_ice = (|ice);
+
+    // Mouse hitboxes (tray slots, 8x8 drop region, quiz submit)
+    wire hit_slot0 = (mouse_y >= 10'd340 && mouse_y <= 10'd464 && mouse_x >= 10'd152 && mouse_x < 10'd264);
+    wire hit_slot1 = (mouse_y >= 10'd340 && mouse_y <= 10'd464 && mouse_x >= 10'd264 && mouse_x < 10'd376);
+    wire hit_slot2 = (mouse_y >= 10'd340 && mouse_y <= 10'd464 && mouse_x >= 10'd376 && mouse_x < 10'd488);
+    wire hit_board_drop   = (mouse_x >= 10'd176 && mouse_x < 10'd464 && mouse_y >= 10'd48 && mouse_y < 10'd336);
+    wire hit_board_strict = (mouse_x >= 10'd192 && mouse_x < 10'd448 && mouse_y >= 10'd64 && mouse_y < 10'd320);
+    wire signed [10:0] raw_cx  = $signed({1'b0, mouse_x}) - 11'sd176 - $signed({4'd0, drag_w, 4'd0});
+    wire signed [10:0] raw_cy  = $signed({1'b0, mouse_y}) - 11'sd48  - $signed({4'd0, drag_h, 4'd0});
+    wire signed [10:0] grid_cx = raw_cx >>> 5;
+    wire signed [10:0] grid_cy = raw_cy >>> 5;
+    wire [2:0] snap_col = (grid_cx < 11'sd0) ? 3'd0 : (grid_cx > 11'sd7) ? 3'd7 : grid_cx[2:0];
+    wire [2:0] snap_row = (grid_cy < 11'sd0) ? 3'd0 : (grid_cy > 11'sd7) ? 3'd7 : grid_cy[2:0];
+    wire hit_quiz_btn = (mouse_x >= 10'd130 && mouse_x <= 10'd510 && mouse_y >= 10'd325 && mouse_y <= 10'd385);
 
     function [13:0] floor_of; input [2:0] g;
         begin
@@ -134,9 +163,8 @@ module game_ctrl (
         pop = 14'd0;
         for (i = 0; i < 64; i = i + 1) if (ghost_mask[i]) pop = pop + 14'd1;
         line_pts = {9'd0, n_clear} * {9'd0, n_clear} * 14'd10;
-        sel_none = (sel_sw == 2'd3);
-        sel_used = sel_none ? 1'b1 : slot_used[sel_sw];
-        sel_idx = sel_sw;
+        sel_none = (sel_idx == 2'd3);
+        sel_used = sel_none ? 1'b1 : slot_used[sel_idx];
         defuse_now = bomb_active && (n_clear != 5'd0) && clear_mask[bomb_pos];
         check_slot = check_cnt[7:6];
         check_row  = check_cnt[5:3];
@@ -151,6 +179,9 @@ module game_ctrl (
             cursor_col <= 3'd0; cursor_row <= 3'd0;
             slot_used <= 3'd0; check_cnt <= 8'd0;
             move_count <= 6'd0; bombs_since <= 6'd0;
+            sel_idx <= 2'd0; prev_sel_sw <= 2'd0;
+            dragging <= 1'b0; drag_slot <= 2'd0; drop_pending <= 1'b0;
+            quiz_clear <= 1'b0; quiz_click_submit <= 1'b0;
             place_en <= 0; clear_en <= 0; clear_mask_out <= 64'd0;
             melt_en <= 0; ice_set_en <= 0; explode_en <= 0; rotate_en <= 0;
             score_load_en <= 0; score_load_val <= 0;
@@ -176,9 +207,17 @@ module game_ctrl (
             freeze_trigger <= 0; bomb_trigger <= 0; bomb_finish <= 0;
             bomb_move_pulse <= 0; quiz_start <= 0; lfsr_advance <= 0;
             move_load <= 0; ice_load <= 0; rot_load <= 0; start_load <= 0;
+            quiz_clear <= 0; quiz_click_submit <= 0;
             sfx_move <= 0; sfx_place <= 0; sfx_clear <= 0; sfx_defuse <= 0;
             sfx_explode <= 0; sfx_quiz_ok <= 0; sfx_quiz_bad <= 0;
             sfx_promote <= 0; sfx_win <= 0; sfx_gameover <= 0;
+
+            if (sel_sw != prev_sel_sw) begin
+                prev_sel_sw <= sel_sw;
+                sel_idx     <= sel_sw;
+                dragging    <= 1'b0;
+                drop_pending <= 1'b0;
+            end
 
             move_en <= (state == S_PLAY) && (grade >= 3'd1);
             ice_en  <= (state == S_PLAY) && has_ice;
@@ -189,7 +228,10 @@ module game_ctrl (
                 S_START: begin
                     start_load <= 1'b1;
                     sub <= 1'b0;
-                    if (pulse_c) begin
+                    dragging <= 1'b0;
+                    drop_pending <= 1'b0;
+                    if (pulse_c || mouse_left_press) begin
+                        sel_idx <= sel_sw;
                         state <= S_INIT;
                     end
                 end
@@ -202,6 +244,7 @@ module game_ctrl (
                         slot_used <= 3'd0; check_cnt <= 8'd0;
                         move_count <= 6'd0; bombs_since <= 6'd0;
                         cursor_col <= 3'd0; cursor_row <= 3'd0;
+                        dragging <= 1'b0; drop_pending <= 1'b0;
                         tray0 <= rand[3:0]; tray1 <= rand[7:4]; tray2 <= rand[11:8];
                         lfsr_advance <= 1'b1;
                         final_grade <= safe_start;
@@ -214,17 +257,71 @@ module game_ctrl (
                 end
                 S_PLAY: begin
                     sub <= 1'b0;
+                    // Physical button cursor fallback
                     if (pulse_u && cursor_row > 3'd0) begin cursor_row <= cursor_row - 3'd1; sfx_move <= 1'b1; end
                     if (pulse_d && cursor_row < 3'd7) begin cursor_row <= cursor_row + 3'd1; sfx_move <= 1'b1; end
                     if (pulse_l && cursor_col > 3'd0) begin cursor_col <= cursor_col - 3'd1; sfx_move <= 1'b1; end
                     if (pulse_r && cursor_col < 3'd7) begin cursor_col <= cursor_col + 3'd1; sfx_move <= 1'b1; end
-                    if (pulse_c && !sel_none && !sel_used && ghost_fits) begin
+
+                    // Primary mouse drag-and-drop & click-place
+                    if (mouse_right_press) begin
+                        if (dragging) begin
+                            dragging <= 1'b0;
+                        end else begin
+                            if (sel_idx == 2'd0) begin
+                                if (!slot_used[1]) sel_idx <= 2'd1;
+                                else if (!slot_used[2]) sel_idx <= 2'd2;
+                            end else if (sel_idx == 2'd1) begin
+                                if (!slot_used[2]) sel_idx <= 2'd2;
+                                else if (!slot_used[0]) sel_idx <= 2'd0;
+                            end else begin
+                                if (!slot_used[0]) sel_idx <= 2'd0;
+                                else if (!slot_used[1]) sel_idx <= 2'd1;
+                                else if (!slot_used[2]) sel_idx <= 2'd2;
+                            end
+                            sfx_move <= 1'b1;
+                        end
+                    end else if (dragging) begin
+                        if (hit_board_drop) begin
+                            cursor_col <= snap_col;
+                            cursor_row <= snap_row;
+                        end
+                        if (mouse_left_release || !mouse_btn_left) begin
+                            dragging <= 1'b0;
+                            if (hit_board_drop) begin
+                                cursor_col <= snap_col;
+                                cursor_row <= snap_row;
+                                drop_pending <= 1'b1;
+                            end
+                        end
+                    end else if (mouse_left_press) begin
+                        if (hit_slot0 && !slot_used[0]) begin
+                            sel_idx <= 2'd0; drag_slot <= 2'd0; dragging <= 1'b1; sfx_move <= 1'b1;
+                        end else if (hit_slot1 && !slot_used[1]) begin
+                            sel_idx <= 2'd1; drag_slot <= 2'd1; dragging <= 1'b1; sfx_move <= 1'b1;
+                        end else if (hit_slot2 && !slot_used[2]) begin
+                            sel_idx <= 2'd2; drag_slot <= 2'd2; dragging <= 1'b1; sfx_move <= 1'b1;
+                        end else if (hit_board_strict && !sel_none && !sel_used) begin
+                            cursor_col <= snap_col;
+                            cursor_row <= snap_row;
+                            drop_pending <= 1'b1;
+                        end
+                    end
+
+                    if (drop_pending) begin
+                        drop_pending <= 1'b0;
+                        if (!sel_none && !sel_used && ghost_fits) state <= S_PLACE;
+                    end else if (pulse_c && !sel_none && !sel_used && ghost_fits) begin
+                        dragging <= 1'b0;
                         state <= S_PLACE;
                     end else if (move_zero && grade >= 3'd1) begin
+                        dragging <= 1'b0;
                         state <= S_TIMEOUT;
                     end else if (ice_zero && has_ice) begin
+                        dragging <= 1'b0;
                         state <= S_MELT;
                     end else if (rot_zero && grade == 3'd4) begin
+                        dragging <= 1'b0;
                         state <= S_ROTATE;
                     end
                 end
@@ -279,6 +376,8 @@ module game_ctrl (
                 end
                 S_QUIZ: begin
                     if (!sub) begin
+                        if ((mouse_left_press && hit_quiz_btn) || mouse_right_press)
+                            quiz_click_submit <= 1'b1;
                         if (quiz_correct) begin
                             score_add_en <= 1'b1; score_add_amt <= 14'd30;
                             sfx_quiz_ok <= 1'b1;
@@ -397,10 +496,22 @@ module game_ctrl (
                     end
                 end
                 S_GAMEOVER, S_WIN: begin
-                    if (pulse_c) state <= S_START;
+                    if (pulse_c || mouse_left_press) state <= S_START;
                 end
                 default: state <= S_START;
             endcase
+
+            // Demo cheat switch jump (SW[15:11]): instant jump to grade F..A from any active screen
+            if (demo_jump && state != S_START && state != S_INIT) begin
+                state        <= S_INIT;
+                sub          <= 1'b0;
+                haz_step     <= 2'd0;
+                dragging     <= 1'b0;
+                drop_pending <= 1'b0;
+                quiz_clear   <= 1'b1;
+                start_load   <= 1'b1;
+                sfx_promote  <= 1'b1;
+            end
         end
     end
 endmodule

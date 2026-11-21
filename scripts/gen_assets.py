@@ -822,9 +822,9 @@ def gen_ui_text_rom():
     put(0, 12, 63, "BLOCK FITS")
     put(0, 14, 63, "RED GHOST")
     put(0, 15, 63, "CANNOT FIT")
-    put(0, 17, 60, "SW1-0: TRAY")
-    put(0, 18, 60, "BTNC : PLACE")
-    put(0, 19, 60, "SW11 : MUTE")
+    put(0, 17, 60, "MOUSE: DRAG BLOCK")
+    put(0, 18, 60, "SW15-11: DEMO F-A")
+    put(0, 19, 60, "SW10 : MUTE AUDIO")
 
     # Tray labels (centered under slots at cc=26, 40, 54)
     put(0, 28, 23, "SLOT 0")
@@ -833,20 +833,20 @@ def gen_ui_text_rom():
 
     # ---- Screen 1: START ----
     center(1, 8,  "A GRADE-CLIMBING BLOCK PUZZLE")
-    center(1, 10, "START GRADE:   (SW14-12)")
+    center(1, 10, "START GRADE:   (SW15-11)")
     center(1, 12, "F  >  D  >  C  >  B  >  A  >  PROF")
-    put(1, 14, 24, "BTNU/D/L/R : MOVE CURSOR")
-    put(1, 15, 24, "SW[1:0]    : SELECT TRAY BLOCK")
-    put(1, 16, 24, "BTNC       : PLACE / SUBMIT")
-    put(1, 17, 24, "SW[11]     : MUTE AUDIO SFX")
-    put(1, 18, 24, "SW[15] / CPU RESET : RESTART")
-    center(1, 21, "PRESS BTNC TO PLAY!")
+    put(1, 14, 22, "MOUSE DRAG : DRAG BLOCK TO BOARD")
+    put(1, 15, 22, "BTN/SW1-0  : BACKUP MOVE AND TRAY")
+    put(1, 16, 22, "SW[15:11]  : DEMO CHEAT F TO A")
+    put(1, 17, 22, "SW[10]     : MUTE AUDIO SFX")
+    put(1, 18, 22, "CPU RESET  : RESTART GAME")
+    center(1, 21, "CLICK OR BTNC TO PLAY!")
 
     # ---- Screen 2: QUIZ ----
     put(2, 1, 66, "GRADE")
     center(2, 16, "YOUR ANSWER (SW3-SW0):     ")
     center(2, 18, "TIME LEFT:   S")
-    center(2, 21, "PRESS BTNC TO SUBMIT")
+    center(2, 21, "CLICK / BTNC TO SUBMIT")
     center(2, 23, "CORRECT: +30 | WRONG/TIME: DROP   TO  ")
 
     # ---- Screen 3: GAME OVER ----

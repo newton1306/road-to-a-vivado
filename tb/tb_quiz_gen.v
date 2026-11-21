@@ -1,5 +1,5 @@
 module tb_quiz_gen;
-    reg clk = 0, rst_n = 0, start = 0, submit = 0, tick = 0;
+    reg clk = 0, rst_n = 0, start = 0, clear = 0, submit = 0, tick = 0;
     reg [15:0] rand = 16'h0000;
     reg [3:0] ans = 0;
     wire active, correct, wrong, timeout;
@@ -8,7 +8,7 @@ module tb_quiz_gen;
     wire [6:0] time_left;
     reg fail = 0;
     integer i, ticks_until_timeout;
-    quiz_gen #(.QUIZ_SEC(15)) dut(.clk(clk), .rst_n(rst_n), .start(start), .submit(submit),
+    quiz_gen #(.QUIZ_SEC(15)) dut(.clk(clk), .rst_n(rst_n), .start(start), .clear(clear), .submit(submit),
         .tick(tick), .rand(rand), .ans(ans), .active(active), .a(a), .b(b), .op(op),
         .result(result), .time_left(time_left), .correct(correct), .wrong(wrong), .timeout(timeout));
     always #5 clk = ~clk;
@@ -34,6 +34,12 @@ module tb_quiz_gen;
             @(negedge clk); tick = 0;
         end
         if (ticks_until_timeout != 15 || active) fail = 1;
+
+        start = 1; @(posedge clk); #1; @(negedge clk); start = 0;
+        if (!active) fail = 1;
+        clear = 1; @(posedge clk); #1; @(negedge clk); clear = 0;
+        if (active || correct || wrong || timeout) fail = 1;
+
         if (fail) $display("FAIL quiz_gen"); else $display("PASS quiz_gen");
         $finish;
     end

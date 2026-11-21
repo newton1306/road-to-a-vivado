@@ -4,6 +4,10 @@ module tb_game_ctrl;
     reg [1:0] sel_sw = 0;
     reg [3:0] ans_sw = 0;
     reg [2:0] start_grade = 0;
+    reg demo_jump = 0;
+    reg [9:0] mouse_x = 0, mouse_y = 0;
+    reg mouse_btn_left = 0, mouse_left_press = 0, mouse_left_release = 0, mouse_right_press = 0;
+    reg [2:0] drag_w = 3'd1, drag_h = 3'd1;
     reg [63:0] ghost_mask = 64'hf;
     reg ghost_fits = 1;
     reg [2:0] sel_shape_color = 3'd4;
@@ -17,7 +21,8 @@ module tb_game_ctrl;
     reg [15:0] rand = 16'h1234;
     wire [4:0] state;
     wire [2:0] cursor_col, cursor_row, slot_used, place_color, check_col, check_row, final_grade;
-    wire [1:0] sel_idx, check_slot;
+    wire [1:0] sel_idx, check_slot, drag_slot;
+    wire dragging, quiz_clear, quiz_click_submit;
     wire place_en, clear_en, melt_en, ice_set_en, explode_en, rotate_en;
     wire score_load_en, score_add_en, score_sub_en;
     wire lvl_chk_en, lvl_demote_en, freeze_trigger, bomb_trigger, bomb_finish, bomb_move_pulse;
@@ -33,7 +38,10 @@ module tb_game_ctrl;
     game_ctrl dut(
         .clk(clk), .rst_n(rst_n), .tick(tick),
         .pulse_u(pu), .pulse_d(pd), .pulse_l(pl), .pulse_r(pr), .pulse_c(pc),
-        .sel_sw(sel_sw), .ans_sw(ans_sw), .start_grade(start_grade),
+        .sel_sw(sel_sw), .ans_sw(ans_sw), .start_grade(start_grade), .demo_jump(demo_jump),
+        .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_btn_left(mouse_btn_left),
+        .mouse_left_press(mouse_left_press), .mouse_left_release(mouse_left_release),
+        .mouse_right_press(mouse_right_press), .drag_w(drag_w), .drag_h(drag_h),
         .ghost_mask(ghost_mask), .ghost_fits(ghost_fits), .sel_shape_color(sel_shape_color),
         .clear_mask(clear_mask), .n_clear(5'd1), .occupied(occupied), .ice(ice),
         .freeze_mask(freeze_mask), .freeze_valid(freeze_valid), .freeze_done(1'b1),
@@ -43,7 +51,9 @@ module tb_game_ctrl;
         .move_zero(move_zero), .ice_zero(ice_zero), .rot_zero(rot_zero),
         .score(score), .grade(grade), .rand(rand),
         .state(state), .cursor_col(cursor_col), .cursor_row(cursor_row), .slot_used(slot_used),
-        .sel_idx(sel_idx), .place_en(place_en), .place_color(place_color), .clear_en(clear_en),
+        .sel_idx(sel_idx), .dragging(dragging), .drag_slot(drag_slot),
+        .quiz_clear(quiz_clear), .quiz_click_submit(quiz_click_submit),
+        .place_en(place_en), .place_color(place_color), .clear_en(clear_en),
         .clear_mask_out(clear_mask_out), .melt_en(melt_en), .ice_set_en(ice_set_en),
         .explode_en(explode_en), .rotate_en(rotate_en),
         .score_load_en(score_load_en), .score_load_val(score_load_val),
@@ -97,6 +107,33 @@ module tb_game_ctrl;
         guard = 0;
         while (!lvl_chk_en && guard < 20) begin step; guard = guard + 1; end
         if (!lvl_chk_en) fail = 1;
+
+        // Mouse drag-and-drop: grab Slot 1, drag to (col=2, row=2), release to place
+        wait_state(5'd1);
+        @(negedge clk);
+        mouse_x = 10'd320; mouse_y = 10'd390; mouse_btn_left = 1'b1; mouse_left_press = 1'b1;
+        step;
+        @(negedge clk); mouse_left_press = 1'b0;
+        if (!dragging || drag_slot !== 2'd1 || sel_idx !== 2'd1) fail = 1;
+        @(negedge clk);
+        mouse_x = 10'd272; mouse_y = 10'd144; // center of cell (col=2, row=2)
+        step;
+        if (cursor_col !== 3'd2 || cursor_row !== 3'd2) fail = 1;
+        @(negedge clk);
+        mouse_btn_left = 1'b0; mouse_left_release = 1'b1;
+        step;
+        @(negedge clk); mouse_left_release = 1'b0;
+        wait_state(5'd2);
+
+        // Demo jump from active play straight to grade A (1200)
+        wait_state(5'd1);
+        @(negedge clk);
+        start_grade = 3'd4; demo_jump = 1'b1;
+        step;
+        @(negedge clk); demo_jump = 1'b0;
+        if (state !== 5'd0 || !quiz_clear) fail = 1;
+        step;
+        if (score_load_val !== 14'd1200) fail = 1;
 
         if (fail) $display("FAIL game_ctrl"); else $display("PASS game_ctrl");
         $finish;
