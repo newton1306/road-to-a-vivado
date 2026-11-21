@@ -11,35 +11,35 @@ FLASH-FIRST order. Status: [ ] todo, [~] in progress/blocked, [x] done+PASS.
 - [x] constraints/nexys_a7.xdc + docs/CONTROLS.md consistent with top
 
 ## M1 base game (tag flash-m1)
-- [ ] board_reg — rtl/board_reg.v, tb/tb_board_reg.v — deps: none
-- [ ] shape_rom — rtl/shape_rom.v, tb/tb_shape_rom.v — deps: none
-- [ ] placement_check — rtl/placement_check.v, tb/tb_placement_check.v — deps: board_reg encoding
-- [ ] line_clear — rtl/line_clear.v, tb/tb_line_clear.v — deps: board_reg encoding
-- [ ] score_unit — rtl/score_unit.v, tb/tb_score_unit.v — deps: none
-- [ ] game_ctrl — rtl/game_ctrl.v, tb/tb_game_ctrl.v — deps: board_reg, placement_check, line_clear, score_unit, level_ctrl
-- [ ] renderer (+font_rom, text_layer) — rtl/renderer.v, rtl/font_rom.v, rtl/text_layer.v, tb/tb_renderer.v — deps: vga_sync, board state
-- [ ] bin2bcd — rtl/bin2bcd.v, tb/tb_bin2bcd.v — deps: none
-- [ ] seg7_driver — rtl/seg7_driver.v, tb/tb_seg7_driver.v — deps: bin2bcd
+- [x] board_reg — rtl/board_reg.v, tb/tb_board_reg.v — deps: none
+- [x] shape_rom — rtl/shape_rom.v, tb/tb_shape_rom.v — deps: none
+- [x] placement_check — rtl/placement_check.v, tb/tb_placement_check.v — deps: board_reg encoding
+- [x] line_clear — rtl/line_clear.v, tb/tb_line_clear.v — deps: board_reg encoding
+- [x] score_unit — rtl/score_unit.v, tb/tb_score_unit.v — deps: none
+- [x] game_ctrl — rtl/game_ctrl.v, tb/tb_game_ctrl.v — deps: board_reg, placement_check, line_clear, score_unit, level_ctrl
+- [x] renderer (+font_rom, text_layer) — rtl/renderer.v, rtl/font_rom.v, rtl/text_layer.v, tb/tb_renderer.v — deps: vga_sync, board state
+- [x] bin2bcd — rtl/bin2bcd.v, tb/tb_bin2bcd.v — deps: none
+- [x] seg7_driver — rtl/seg7_driver.v, tb/tb_seg7_driver.v — deps: bin2bcd
 
 ## M2 grades/timers (tag flash-m2)
-- [ ] level_ctrl — rtl/level_ctrl.v, tb/tb_level_ctrl.v — deps: none
-- [ ] sec_timer — rtl/sec_timer.v, tb/tb_sec_timer.v — deps: tick_gen
-- [ ] lfsr16 — rtl/lfsr16.v, tb/tb_lfsr16.v — deps: none
-- [ ] move timer + journey bar + LEDs integration — deps: game_ctrl, level_ctrl, renderer, top
+- [x] level_ctrl — rtl/level_ctrl.v, tb/tb_level_ctrl.v — deps: none
+- [x] sec_timer — rtl/sec_timer.v, tb/tb_sec_timer.v — deps: tick_gen
+- [x] lfsr16 — rtl/lfsr16.v, tb/tb_lfsr16.v — deps: none
+- [x] move timer + journey bar + LEDs integration — deps: game_ctrl, level_ctrl, renderer, top
 
 ## M3 freeze (tag flash-m3)
-- [ ] freeze_ctrl — rtl/freeze_ctrl.v, tb/tb_freeze_ctrl.v — deps: lfsr16, sec_timer
+- [x] freeze_ctrl — rtl/freeze_ctrl.v, tb/tb_freeze_ctrl.v — deps: lfsr16, sec_timer
 
 ## M4 bomb + quiz (tag flash-m4)
-- [ ] bomb_ctrl — rtl/bomb_ctrl.v, tb/tb_bomb_ctrl.v — deps: lfsr16
-- [ ] quiz_gen — rtl/quiz_gen.v, tb/tb_quiz_gen.v — deps: lfsr16, sec_timer
-- [ ] quiz screen integration — deps: renderer, text_layer, game_ctrl
+- [x] bomb_ctrl — rtl/bomb_ctrl.v, tb/tb_bomb_ctrl.v — deps: lfsr16
+- [x] quiz_gen — rtl/quiz_gen.v, tb/tb_quiz_gen.v — deps: lfsr16, sec_timer
+- [x] quiz screen integration — deps: renderer, text_layer, game_ctrl
 
 ## M5 win/gameover/polish (tag flash-m5)
-- [ ] WIN/GAME_OVER screens — deps: renderer, game_ctrl
-- [ ] tb/tb_game_full.v (full game F→D→C→B→A→WIN, bomb right+wrong, ice melt, GAME_OVER, fast ticks)
-- [ ] README.md
+- [x] WIN/GAME_OVER screens — deps: renderer, game_ctrl
+- [x] tb/tb_game_full.v (full game F→D→C→B→A→WIN, bomb right+wrong, ice melt, GAME_OVER, fast ticks)
+- [x] README.md
 
-## M6 stretch (only if all above PASS)
+## M6 stretch (only if all above PASS) — NOT STARTED
 - [ ] rotate90 — rtl/rotate90.v, tb/tb_rotate90.v
 - [ ] LD16 warning LED, PWM audio

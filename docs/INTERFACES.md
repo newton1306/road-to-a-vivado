@@ -71,8 +71,8 @@ Frozen after Phase 0; changes only via interface-change procedure (edit here fir
 - out: `ice_mask[63:0]` (3 occupied cells picked via bounded 64-step scan from rand[5:0]), `valid` (1 if 3 found)
 
 ## bomb_ctrl
-- in: `clk`, `rst_n`, `trigger` (spawn), `occupied[63:0]`, `rand[15:0]`, `move_pulse` (decrement each placement), `clear_mask[63:0]`, `clear_valid`
-- out: `active`, `pos[5:0]`, `count[3:0]` (8 down to 0), `defused` (pulse), `exploded` (pulse)
+- in: `clk`, `rst_n`, `trigger` (spawn), `finish` (deactivate after explode/defuse), `occupied[63:0]`, `rand[15:0]`, `move_pulse` (decrement each placement), `clear_mask[63:0]`, `clear_valid`
+- out: `active`, `pos[5:0]`, `count[3:0]` (8 down to 0), `defused` (combinational), `exploded` (combinational)
 - spawn: random empty cell (bounded 64-step scan); defuse = active && clear_mask[pos] && clear_valid
 
 ## quiz_gen #(QUIZ_SEC=15)
@@ -114,17 +114,18 @@ Frozen after Phase 0; changes only via interface-change procedure (edit here fir
 
 ## game_ctrl (main FSM — only writer of game state)
 - in: `clk`, `rst_n`, `tick`, `pulse_u/pulse_d/pulse_l/pulse_r/pulse_c`, `sel_sw[1:0]`, `ans_sw[3:0]`, `start_grade[2:0]`
-- in: `ghost_mask[63:0]`, `ghost_fits`, `clear_mask[63:0]`, `n_clear[4:0]`
+- in: `ghost_mask[63:0]`, `ghost_fits`, `clear_mask[63:0]`, `n_clear[4:0]`, `occupied[63:0]`, `ice[63:0]`
 - in: `freeze_mask[63:0]`, `freeze_valid`, `bomb_active`, `bomb_defused`, `bomb_exploded`
 - in: `quiz_correct`, `quiz_wrong`, `quiz_timeout`, `move_zero`, `ice_zero`
-- in: `score[13:0]`, `grade[2:0]`
+- in: `score[13:0]`, `grade[2:0]`, `rand[15:0]`
 - out: `state[3:0]`, `cursor_col[2:0]`, `cursor_row[2:0]`, `slot_used[2:0]`, `sel_idx[1:0]`
-- out: `place_en`, `place_color[2:0]`, `clear_en`, `melt_en`, `ice_set_en`, `explode_en`
+- out: `place_en`, `place_color[2:0]`, `clear_en`, `clear_mask[63:0]` (all-ones in INIT), `melt_en`, `ice_set_en`, `explode_en`
 - out: `score_load_en`, `score_load_val[13:0]`, `score_add_en`, `score_add_amt[13:0]`, `score_sub_en`, `score_sub_amt[13:0]`
 - out: `lvl_chk_en`, `lvl_demote_en`
-- out: `freeze_trigger`, `bomb_trigger`, `bomb_move_pulse`, `quiz_start`, `lfsr_advance`
+- out: `freeze_trigger`, `bomb_trigger`, `bomb_finish`, `bomb_move_pulse`, `quiz_start`, `lfsr_advance`
+- out: `check_col[2:0]`, `check_row[2:0]`, `check_slot[1:0]` (scan coordinates for CHECK state)
 - out: `move_load`, `move_en`, `ice_load`, `ice_en`
-- out: `tray_we`, `tray_idx[1:0]`, `tray_new[3:0]`, `final_grade[2:0]`
+- out: `tray0[3:0]`, `tray1[3:0]`, `tray2[3:0]`, `final_grade[2:0]`
 
 ## top
 - in: `CLK100MHZ`, `BTNU/BTND/BTNL/BTNR/BTNC`, `SW[15:0]`

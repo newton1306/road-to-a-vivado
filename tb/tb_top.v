@@ -22,12 +22,12 @@ module tb_top;
     always #5 CLK100MHZ = ~CLK100MHZ;
     initial begin
         SW = 16'd0; BTNU = 0; saw_hs_low = 0;
+        SW[14:12] = 3'd3;
         repeat (4) @(posedge CLK100MHZ);
         SW[15] = 1'b1;
         repeat (2) @(posedge CLK100MHZ);
         SW[15] = 1'b0;
         SW[3:0] = 4'h5;
-        SW[14:12] = 3'd3;
         BTNU = 1'b1;
         for (i = 0; i < 200; i = i + 1) @(posedge CLK100MHZ);
         BTNU = 1'b0;
@@ -35,8 +35,8 @@ module tb_top;
             @(posedge CLK100MHZ);
             if (VGA_HS == 1'b0) saw_hs_low = 1'b1;
         end
-        if (LED[3:0] !== 4'h5 || LED[7:5] !== 3'd3 || LED[8] !== 1'b1 || !saw_hs_low)
-            $display("FAIL top: led=%b grade=%b btn=%b hs=%b", LED[3:0], LED[7:5], LED[8], saw_hs_low);
+        if (LED[4:0] !== 5'h0f || LED[8] !== 1'b1 || !saw_hs_low)
+            $display("FAIL top: grade_led=%b btn=%b hs=%b", LED[4:0], LED[8], saw_hs_low);
         else
             $display("PASS top");
         $finish;

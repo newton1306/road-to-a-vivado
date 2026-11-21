@@ -1,0 +1,77 @@
+module tb_game_ctrl;
+    reg clk = 0, rst_n = 0, tick = 0;
+    reg pu = 0, pd = 0, pl = 0, pr = 0, pc = 0;
+    reg [1:0] sel_sw = 0;
+    reg [3:0] ans_sw = 0;
+    reg [2:0] start_grade = 0;
+    reg [63:0] ghost_mask = 64'hf;
+    reg ghost_fits = 1, clear_valid_dummy = 0;
+    reg [63:0] clear_mask = 0, occupied = 0, ice = 0, freeze_mask = 0;
+    reg freeze_valid = 0, bomb_active = 0, bomb_defused = 0, bomb_exploded = 0;
+    reg quiz_correct = 0, quiz_wrong = 0, quiz_timeout = 0, move_zero = 0, ice_zero = 0;
+    reg [13:0] score = 0;
+    reg [2:0] grade = 0;
+    reg [15:0] rand = 16'h1234;
+    wire [3:0] state;
+    wire [2:0] cursor_col, cursor_row, slot_used, place_color, check_col, check_row, final_grade;
+    wire [1:0] sel_idx, check_slot;
+    wire place_en, clear_en, melt_en, ice_set_en, explode_en, score_load_en, score_add_en, score_sub_en;
+    wire lvl_chk_en, lvl_demote_en, freeze_trigger, bomb_trigger, bomb_finish, bomb_move_pulse;
+    wire quiz_start, lfsr_advance, move_load, move_en, ice_load, ice_en;
+    wire [63:0] clear_mask_out;
+    wire [13:0] score_load_val, score_add_amt, score_sub_amt;
+    wire [3:0] tray0, tray1, tray2;
+    reg fail = 0;
+    integer guard;
+    game_ctrl dut(.clk(clk), .rst_n(rst_n), .tick(tick), .pulse_u(pu), .pulse_d(pd),
+        .pulse_l(pl), .pulse_r(pr), .pulse_c(pc), .sel_sw(sel_sw), .ans_sw(ans_sw),
+        .start_grade(start_grade), .ghost_mask(ghost_mask), .ghost_fits(ghost_fits),
+        .clear_mask(clear_mask), .n_clear(5'd1), .occupied(occupied), .ice(ice),
+        .freeze_mask(freeze_mask), .freeze_valid(freeze_valid), .bomb_active(bomb_active),
+        .bomb_defused(bomb_defused), .bomb_exploded(bomb_exploded),
+        .quiz_correct(quiz_correct), .quiz_wrong(quiz_wrong), .quiz_timeout(quiz_timeout),
+        .move_zero(move_zero), .ice_zero(ice_zero), .score(score), .grade(grade), .rand(rand),
+        .state(state), .cursor_col(cursor_col), .cursor_row(cursor_row), .slot_used(slot_used),
+        .sel_idx(sel_idx), .place_en(place_en), .place_color(place_color), .clear_en(clear_en),
+        .clear_mask_out(clear_mask_out), .melt_en(melt_en), .ice_set_en(ice_set_en),
+        .explode_en(explode_en), .score_load_en(score_load_en), .score_load_val(score_load_val),
+        .score_add_en(score_add_en), .score_add_amt(score_add_amt), .score_sub_en(score_sub_en),
+        .score_sub_amt(score_sub_amt), .lvl_chk_en(lvl_chk_en), .lvl_demote_en(lvl_demote_en),
+        .freeze_trigger(freeze_trigger), .bomb_trigger(bomb_trigger), .bomb_finish(bomb_finish),
+        .bomb_move_pulse(bomb_move_pulse), .quiz_start(quiz_start), .lfsr_advance(lfsr_advance),
+        .move_load(move_load), .move_en(move_en), .ice_load(ice_load), .ice_en(ice_en),
+        .tray0(tray0), .tray1(tray1), .tray2(tray2), .final_grade(final_grade),
+        .check_col(check_col), .check_row(check_row), .check_slot(check_slot));
+    always #5 clk = ~clk;
+    task step; begin @(posedge clk); #1; end endtask
+    task wait_state; input [3:0] s; begin
+        guard = 0;
+        while (state !== s && guard < 600) begin step; guard = guard + 1; end
+        if (guard >= 600) fail = 1;
+    end endtask
+    initial begin
+        rst_n = 0; repeat (2) @(posedge clk); #1; rst_n = 1;
+        if (state !== 4'd0) fail = 1;
+        step;
+ if (!clear_en || !score_load_en || score_load_val !== 14'd0) fail = 1;
+        wait_state(4'd1);
+        pu = 1; step; pu = 0;
+        if (cursor_row !== 3'd0) fail = 1;
+        pd = 1; step; pd = 0;
+ if (cursor_row !== 3'd1) fail = 1;
+        ghost_fits = 1; ghost_mask = 64'hf; pc = 1; step; pc = 0;
+ if (state !== 4'd2) fail = 1;
+        step;
+ if (!place_en || !score_add_en || score_add_amt !== 14'd4 || !bomb_move_pulse) fail = 1;
+        step;
+ if (!clear_en || !score_add_en) fail = 1;
+        step;
+        wait_state(4'd7);
+        wait_state(4'd8);
+        guard = 0;
+        while (!lvl_chk_en && guard < 20) begin step; guard = guard + 1; end
+ if (!lvl_chk_en) fail = 1;
+        if (fail) $display("FAIL game_ctrl"); else $display("PASS game_ctrl");
+        $finish;
+    end
+endmodule

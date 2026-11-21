@@ -27,7 +27,7 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
 - Simulation uses TICK_CYCLES=10 (tick_gen) and DEBOUNCE_CYCLES small via parameter override.
 
 ## 2026-11-21 — start-grade demo
-- level_ctrl only promotes by score when game_ctrl asserts chk_en (in LEVEL state). On INIT grade = SW[14:12] and score = 0; grade stays until first LEVEL check. This lets SW[14:12] start directly at A without immediately demoting. Reason: spec says INIT clears score and takes start grade.
+- level_ctrl only promotes by score when game_ctrl asserts chk_en (in LEVEL state). On INIT grade = SW[14:12] and score = floor_of(start_grade) (NOT 0). Reason: with score 0 the first LEVEL check would demote a demo-started grade back to F; loading the start grade's floor keeps the demo grade stable. Slight deviation from 'clear score', necessary for the demo switch to work.
 
 ## 2026-11-21 — tooling
 - iverilog/vvp not installed by brew; built from source (steveicarus/iverilog) with brew bison/flex in PATH, prefix $HOME/.local/iverilog. scripts/run_tests.sh uses that absolute path. Verified iverilog 14.0 compiles+runs a smoke test THIS session.
