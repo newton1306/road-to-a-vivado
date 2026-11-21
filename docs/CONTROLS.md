@@ -1,11 +1,18 @@
 # docs/CONTROLS.md — CURRENT build controls & how to play (source of truth)
 
 ## Physical controls
-- **USB Mouse (PRIMARY, via onboard USB-HID Host / PIC24 on `PS2_CLK` F4 + `PS2_DATA` B2)**:
-  - **Boot HID mouse** (wired USB optical mouse recommended; wireless works only if receiver natively supports Boot HID protocol).
-  - **START / GAME OVER / WIN**: Left-click anywhere (or click `CLICK OR BTNC TO PLAY!`) to start / continue.
-  - **PLAY**: Click & hold a block in **SLOT 0 / 1 / 2**, drag directly onto the **8x8 grid** (snaps cleanly to a green fit / red conflict ghost preview), and release left button to place. Left-clicking an empty cell with a slot already selected also places; right-click cancels drag or cycles to the next unused tray slot.
-  - **QUIZ**: Left-click the 4 visual switch icons (`SW3..SW0`) to toggle answer bits, then click **`CLICK / BTNC TO SUBMIT`** (or right-click).
+- **USB HID Port J5 (`PS2_CLK` F4 + `PS2_DATA` B2 — Mouse OR Keyboard auto-detected)**:
+  - **Boot HID protocol** (wired USB optical mouse or USB keyboard recommended; wireless only if dongle natively speaks Boot HID).
+  - Live status shown on screen (`USB J5: MOUSE OK!` / `KEYBD OK!` / `WAIT...`) and RGB LED LD16 (`LED16_G` solid=Mouse / blink=Keyboard, `LED16_B` flashes on any PS/2 byte received).
+  - **USB Mouse (Primary)**:
+    - **START / GAME OVER / WIN**: Left-click anywhere to start / continue.
+    - **PLAY**: Click & hold a block in **SLOT 0 / 1 / 2**, drag onto the **8x8 board**, and release to place (right-click cancels drag or cycles unused slot; left-clicking a board cell with a slot selected also places).
+    - **QUIZ**: Click the 4 visual switches (`SW3..SW0`) to toggle answer bits, then click **`CLICK / SPACE / BTNC TO SUBMIT`** (or right-click).
+  - **USB Keyboard (Fallback)**:
+    - **Move cursor**: `W / A / S / D` or Arrow keys.
+    - **Select tray block**: `1`, `2`, `3` (or `Q` / `E` / `Tab` to cycle unused slot).
+    - **Confirm / Start / Place / Submit / Continue**: `Space` or `Enter`.
+    - **Quiz answer bit toggles**: `Z`, `X`, `C`, `V` toggle bits `SW3..SW0` (`Z`=bit 3 .. `V`=bit 0).
 - **CPU_RESETN (red CPU RESET button, pin C12)**: only hardware reset (`rst_n = CPU_RESETN & locked`, 3-FF synchronized on 25 MHz `clk`). VGA pixel clock (`MMCME2_BASE`) stays locked so the monitor never drops sync during reset. `SW[15]` no longer resets.
 - **SW[15:11] (Demo Cheat Stage Jump Switches)**:
   - `SW[15]` = Grade F (0), `SW[14]` = Grade D (150), `SW[13]` = Grade C (400), `SW[12]` = Grade B (750), `SW[11]` = Grade A (1200).

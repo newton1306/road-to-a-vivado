@@ -9,10 +9,10 @@ Single-player 8x8 Block-Blast-style grade-climbing puzzle in Verilog-2001 target
   - Grade D/B/A: 20s move timer (`-20` timeout penalty, clamped to grade floor) + 40s Freeze (3 random cells via TDM 64-step `freeze_ctrl`, melting re-runs line clear).
   - Grade C/B/A: Bomb (8-move countdown; clear line to defuse `+50`; explode at 0 clears row/col and opens 15s Logic Quiz for `+30` or grade demotion).
   - Grade A stretch: 90-degree clockwise board + bomb rotation every 40s (3s visual warning), `LED16_R` bomb warning (`<= 2` moves), and PWM mono audio SFX (`AUD_PWM` / `AUD_SD`, mute via `SW[10]`).
-- **Primary USB Mouse Control & Demo Switches:** Plug a Boot-HID USB mouse into the onboard USB-HID host port (`PS2_CLK`/`PS2_DATA`) to drag blocks directly from the tray onto the 8x8 board; `SW[15:11]` jump directly to stages **F..A** (`SW[15]=F` .. `SW[11]=A`); `CPU_RESETN` resets the game; `BTNU/D/L/R/C` + `SW[1:0]` remain active as backup.
+- **USB Mouse (Primary) & USB Keyboard (Fallback) on Port J5:** Plug a Boot-HID USB mouse (`PS2_CLK`/`PS2_DATA`) to drag blocks directly from the tray onto the 8x8 board, or plug a USB keyboard (`WASD`/Arrows move, `1/2/3`/`Q/E/Tab` select tray, `Space`/`Enter` confirm/place/submit, `Z/X/C/V` toggle Quiz bits). `SW[15:11]` jump directly to stages **F..A** (`SW[15]=F` .. `SW[11]=A`); `CPU_RESETN` resets the game; `BTNU/D/L/R/C` + `SW[1:0]` remain active as hardware backup.
 
 ## Verification (Vivado 2024.2)
-- **Simulation:** `powershell -ExecutionPolicy Bypass -File scripts/run_xsim_tests.ps1` -> **24/24 PASS** (`xvlog`/`xelab`/`xsim`, including end-to-end PS/2 mouse drag-and-drop and `SW[15:11]` demo switches in `tb_game_full`).
+- **Simulation:** `powershell -ExecutionPolicy Bypass -File scripts/run_xsim_tests.ps1` -> **24/24 PASS** (`xvlog`/`xelab`/`xsim`, including end-to-end PS/2 mouse drag-and-drop, USB keyboard gameplay, and `SW[15:11]` demo switches in `tb_game_full`).
 - **Visual Audit:** Curated 640x480 captures in `sim/screen_start.png`, `sim/screen_play.png`, `sim/screen_quiz.png`, `sim/screen_over.png`, `sim/screen_win.png`.
 - **Hardware Build (2-Phase Low-Memory Flow):**
   1. `vivado -mode batch -source scripts/synth_checkpoint.tcl -nojournal -nolog`

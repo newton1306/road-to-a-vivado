@@ -95,3 +95,12 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
   - Removed `SW[15]` reset (`CPU_RESETN` on pin `C12` is now the sole hardware reset).
   - Mapped `SW[15:11]` as Demo Cheat switches (`SW[15]=F`, `SW[14]=D`, `SW[13]=C`, `SW[12]=B`, `SW[11]=A`): selects starting grade on `START` and triggers an immediate `demo_jump` (via rising-edge priority + `quiz_clear`) to that stage from any active screen (`PLAY`/`QUIZ`/`GAME OVER`/`WIN`).
   - Moved PWM audio mute from `SW[11]` to **`SW[10]`**.
+
+## 2026-11-21 — Unified USB Mouse + Keyboard HID Fix (`ps2_hid.v`)
+- **Root cause of unresponsive mouse (`mouse_active == 0` on Nexys A7):**
+  1. `ps2_mouse.v` held Request-to-Send (`PS2_DATA=0`) for only `4 us` (vs Digilent `Ps2Interface.vhd` `20 us`), used only `10 ms` TX ACK timeout (too short for PIC24 USB-HID polling/BAT), skipped `0xFF` Reset / `0xF2` Read ID, didn't wait for full rising edge after CLK release/ACK, and hid `mouse_active` until movement packets arrived.
+- **Fix (`rtl/ps2_hid.v` wired to `CPU_RESETN` `rst_n`):**
+  - Implemented Digilent-aligned 11-clock open-drain TX handshake (`22 us` RTS, rising/falling clock synchronization, `500 ms` ACK/BAT window, `250 ms` passive listen on boot), `0xFF` -> `0xF2` -> `0xF4` auto-detection distinguishing Mouse (`0x00`/`0x03`/`0x04`) vs Keyboard (`0xAB`/`0x83`/scan-code breaks), plus hot-plug `0xAA` recovery.
+  - Added full PS/2 Set-2 Keyboard controls as fallback (`WASD` / Arrow keys = move, `1`/`2`/`3` or `Q`/`E`/`Tab` = tray slot, `Space`/`Enter` = place/confirm/submit, `Z/X/C/V` = toggle Quiz bits `SW3..SW0`).
+  - Added visible VGA status (`USB J5: MOUSE OK!` / `KEYBD OK!` / `WAIT...` on START and `J5: ...` on PLAY) plus `LD16` diagnostics (`LED16_G` solid=Mouse / blink=Keyboard, `LED16_B` 50 ms flash on PS/2 RX byte).
+  - Saved git branch/tag `backup-m9` at commit `e726e38` before applying these changes.

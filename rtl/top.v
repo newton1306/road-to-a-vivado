@@ -113,17 +113,36 @@ module top (
         end
     end
 
+    wire [1:0] hid_mode;
+    wire mouse_active, kbd_active, rx_activity;
     wire [9:0] mouse_x, mouse_y;
     wire mouse_btn_left, mouse_btn_right;
-    wire mouse_left_press, mouse_left_release, mouse_right_press, mouse_active;
-    ps2_mouse u_mouse(
-        .clk(clk), .rst_n(vga_rst_n),
+    wire mouse_left_press, mouse_left_release, mouse_right_press;
+    wire kbd_up, kbd_down, kbd_left, kbd_right, kbd_confirm;
+    wire kbd_slot_set, kbd_cycle_slot;
+    wire [1:0] kbd_slot_val;
+    wire [3:0] kbd_quiz_toggle;
+
+    ps2_hid u_hid(
+        .clk(clk), .rst_n(rst_n),
         .ps2_clk(PS2_CLK), .ps2_data(PS2_DATA),
+        .dev_mode(hid_mode), .mouse_active(mouse_active), .kbd_active(kbd_active),
+        .rx_activity(rx_activity),
         .mouse_x(mouse_x), .mouse_y(mouse_y),
         .btn_left(mouse_btn_left), .btn_right(mouse_btn_right),
         .left_press(mouse_left_press), .left_release(mouse_left_release),
-        .right_press(mouse_right_press), .mouse_active(mouse_active)
+        .right_press(mouse_right_press),
+        .kbd_up(kbd_up), .kbd_down(kbd_down), .kbd_left(kbd_left), .kbd_right(kbd_right),
+        .kbd_confirm(kbd_confirm), .kbd_slot_set(kbd_slot_set), .kbd_slot_val(kbd_slot_val),
+        .kbd_cycle_slot(kbd_cycle_slot), .kbd_quiz_toggle(kbd_quiz_toggle)
     );
+
+    reg [20:0] hid_rx_flash = 21'd0;
+    always @(posedge clk or negedge vga_rst_n) begin
+        if (!vga_rst_n) hid_rx_flash <= 21'd0;
+        else if (rx_activity) hid_rx_flash <= 21'd1250000; // 50 ms visible pulse per byte
+        else if (hid_rx_flash != 21'd0) hid_rx_flash <= hid_rx_flash - 21'd1;
+    end
 
     wire [4:0] pulse;
     wire tick;
@@ -252,24 +271,37 @@ module top (
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) quiz_mouse_xor <= 4'd0;
         else if (gc_quiz_start || gc_quiz_clear) quiz_mouse_xor <= 4'd0;
-        else if (hit_quiz_sw) quiz_mouse_xor[2'd3 - quiz_sw_col] <= ~quiz_mouse_xor[2'd3 - quiz_sw_col];
+        else begin
+            if (hit_quiz_sw)
+                quiz_mouse_xor[2'd3 - quiz_sw_col] <= ~quiz_mouse_xor[2'd3 - quiz_sw_col];
+            else if (gc_state == 5'd6 && (kbd_quiz_toggle != 4'd0))
+                quiz_mouse_xor <= quiz_mouse_xor ^ kbd_quiz_toggle;
+        end
     end
     wire [3:0] eff_qans = sw_s1[3:0] ^ quiz_mouse_xor;
 
+    wire eff_u = pulse[0] | kbd_up;
+    wire eff_l = pulse[1] | kbd_left;
+    wire eff_d = pulse[2] | kbd_down;
+    wire eff_r = pulse[3] | kbd_right;
+    wire eff_c = pulse[4] | kbd_confirm;
+
     quiz_gen #(.QUIZ_SEC(15)) u_quiz(
         .clk(clk), .rst_n(rst_n), .start(gc_quiz_start), .clear(gc_quiz_clear),
-        .submit((pulse[4] || gc_quiz_click_submit) && (gc_state == 5'd6)), .tick(tick), .rand(rnd), .ans(eff_qans),
+        .submit((eff_c || gc_quiz_click_submit) && (gc_state == 5'd6)), .tick(tick), .rand(rnd), .ans(eff_qans),
         .active(quiz_active), .a(qa), .b(qb), .op(qop), .result(qresult),
         .time_left(quiz_time), .correct(quiz_correct), .wrong(quiz_wrong), .timeout(quiz_timeout)
     );
 
     game_ctrl u_gc(
         .clk(clk), .rst_n(rst_n), .tick(tick),
-        .pulse_u(pulse[0]), .pulse_d(pulse[2]), .pulse_l(pulse[1]), .pulse_r(pulse[3]), .pulse_c(pulse[4]),
+        .pulse_u(eff_u), .pulse_d(eff_d), .pulse_l(eff_l), .pulse_r(eff_r), .pulse_c(eff_c),
         .sel_sw(sw_s1[1:0]), .ans_sw(eff_qans), .start_grade(demo_grade_reg), .demo_jump(demo_jump),
         .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_btn_left(mouse_btn_left),
         .mouse_left_press(mouse_left_press), .mouse_left_release(mouse_left_release),
-        .mouse_right_press(mouse_right_press), .drag_w(pc_w), .drag_h(pc_h),
+        .mouse_right_press(mouse_right_press),
+        .kbd_slot_set(kbd_slot_set), .kbd_slot_val(kbd_slot_val), .kbd_cycle_slot(kbd_cycle_slot),
+        .drag_w(pc_w), .drag_h(pc_h),
         .ghost_mask(ghost_mask), .ghost_fits(ghost_fits), .sel_shape_color(pc_color),
         .clear_mask(line_mask), .n_clear(n_clear), .occupied(occupied), .ice(ice),
         .freeze_mask(freeze_mask), .freeze_valid(freeze_valid), .freeze_done(freeze_done),
@@ -326,7 +358,7 @@ module top (
         .move_time(move_val[5:0]), .ice_time(ice_val[5:0]), .rot_time(rot_val[5:0]),
         .qa(qa), .qb(qb), .qop(qop), .qans(eff_qans), .quiz_time(quiz_time),
         .final_grade(gc_final_grade),
-        .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_active(mouse_active),
+        .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_active(mouse_active), .hid_mode(hid_mode),
         .dragging(gc_dragging), .drag_slot(gc_drag_slot),
         .vga_r(VGA_R), .vga_g(VGA_G), .vga_b(VGA_B),
         .hs_out(VGA_HS), .vs_out(VGA_VS)
@@ -358,8 +390,8 @@ module top (
     assign LED[15]   = (gc_state == 5'd14) ? 1'b1 :
                        (gc_state == 5'd15) ? blink[23] : 1'b0;
 
-    // Stretch goal: RGB LED LD16 blinks red when bomb has <= 2 moves left
+    // RGB LED LD16: Red = bomb danger (<=2 moves), Green = USB mouse/keybd active, Blue = PS/2 byte activity pulse
     assign LED16_R = (bomb_active && bomb_count <= 4'd2) ? blink[23] : 1'b0;
-    assign LED16_G = 1'b0;
-    assign LED16_B = 1'b0;
+    assign LED16_G = mouse_active ? 1'b1 : (kbd_active ? blink[23] : 1'b0);
+    assign LED16_B = (hid_rx_flash != 21'd0);
 endmodule

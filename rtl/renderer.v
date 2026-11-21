@@ -47,6 +47,7 @@ module renderer (
     input  wire [9:0] mouse_x,
     input  wire [9:0] mouse_y,
     input  wire mouse_active,
+    input  wire [1:0] hid_mode,
     input  wire dragging,
     input  wire [1:0] drag_slot,
     output reg  [3:0] vga_r,
@@ -347,6 +348,25 @@ module renderer (
     wire has_ice = (|ice);
     wire rot_warn = (scr1 == 3'd0) && (grade == 3'd4) && (rot_time <= 6'd3) && (rot_time != 6'd0);
 
+    function [7:0] hid_ch;
+        input [1:0] mode;
+        input [3:0] idx; // 0..8 -> "MOUSE OK!" / "KEYBD OK!" / "WAIT...  "
+        begin
+            case (idx)
+                4'd0: hid_ch = (mode == 2'd1) ? 8'h4D : (mode == 2'd2) ? 8'h4B : 8'h57; // M/K/W
+                4'd1: hid_ch = (mode == 2'd1) ? 8'h4F : (mode == 2'd2) ? 8'h45 : 8'h41; // O/E/A
+                4'd2: hid_ch = (mode == 2'd1) ? 8'h55 : (mode == 2'd2) ? 8'h59 : 8'h49; // U/Y/I
+                4'd3: hid_ch = (mode == 2'd1) ? 8'h53 : (mode == 2'd2) ? 8'h42 : 8'h54; // S/B/T
+                4'd4: hid_ch = (mode == 2'd1) ? 8'h45 : (mode == 2'd2) ? 8'h44 : 8'h2E; // E/D/.
+                4'd5: hid_ch = (mode == 2'd0) ? 8'h2E : 8'h20;
+                4'd6: hid_ch = (mode == 2'd0) ? 8'h2E : 8'h4F; // ./O
+                4'd7: hid_ch = (mode == 2'd0) ? 8'h20 : 8'h4B; //  /K
+                4'd8: hid_ch = (mode == 2'd0) ? 8'h20 : 8'h21; //  /!
+                default: hid_ch = 8'h20;
+            endcase
+        end
+    endfunction
+
     reg [7:0] dyn_ch;
     always @(*) begin
         dyn_ch = static_ch1;
@@ -502,6 +522,10 @@ module renderer (
                         endcase
                     end
                 end
+                // USB HID status label (row 22, cc=6..14 -> x=48..119, clear of tray x=144)
+                if (cr1 == 5'd22 && cc1 >= 7'd6 && cc1 <= 7'd14) begin
+                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd6);
+                end
                 // Tray labels (row 28)
                 if (cr1 == 5'd28) begin
                     if (slot_used[0] && cc1 >= 7'd23 && cc1 <= 7'd28) begin
@@ -532,14 +556,16 @@ module renderer (
             end
             3'd1: begin // START
                 if (cr1 == 5'd10 && cc1 == 7'd41) dyn_ch = gletter(grade);
+                if (cr1 == 5'd24 && cc1 >= 7'd39 && cc1 <= 7'd47)
+                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd39);
             end
             3'd2: begin // QUIZ
                 if (cr1 == 5'd1 && cc1 == 7'd72) dyn_ch = gletter(grade);
                 if (cr1 == 5'd16) begin
-                    if (cc1 == 7'd49) dyn_ch = {7'd0, qans[3]} + 8'h30;
-                    if (cc1 == 7'd50) dyn_ch = {7'd0, qans[2]} + 8'h30;
-                    if (cc1 == 7'd51) dyn_ch = {7'd0, qans[1]} + 8'h30;
-                    if (cc1 == 7'd52) dyn_ch = {7'd0, qans[0]} + 8'h30;
+                    if (cc1 == 7'd52) dyn_ch = {7'd0, qans[3]} + 8'h30;
+                    if (cc1 == 7'd53) dyn_ch = {7'd0, qans[2]} + 8'h30;
+                    if (cc1 == 7'd54) dyn_ch = {7'd0, qans[1]} + 8'h30;
+                    if (cc1 == 7'd55) dyn_ch = {7'd0, qans[0]} + 8'h30;
                 end
                 if (cr1 == 5'd18) begin
                     if (cc1 == 7'd44) dyn_ch = adig(qte);
@@ -833,8 +859,8 @@ module renderer (
     wire in_start_sh = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd86, 10'd54, 10'd565, 10'd442, 4'd10);
     wire in_start    = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd80, 10'd48, 10'd559, 10'd436, 4'd10);
     wire start_bd    = (scr1 == 3'd1) && in_rbox_edge(x1, y1, 10'd80, 10'd48, 10'd559, 10'd436, 4'd10, 3'd3);
-    wire start_cta   = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6);
-    wire start_cta_bd = (scr1 == 3'd1) && in_rbox_edge(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6, 3'd2);
+    wire start_cta   = (scr1 == 3'd1) && in_rbox(x1, y1, 10'd188, 10'd330, 10'd451, 10'd358, 4'd6);
+    wire start_cta_bd = (scr1 == 3'd1) && in_rbox_edge(x1, y1, 10'd188, 10'd330, 10'd451, 10'd358, 4'd6, 3'd2);
 
     // Decorative 16x16 floating Block Blast shapes on START borders
     reg dec_on;
@@ -872,8 +898,8 @@ module renderer (
     wire quiz_bar_bg = in_quiz && (x1 >= 10'd136 && x1 < 10'd504 && y1 >= 10'd312 && y1 <= 10'd322);
     wire [9:0] qbar_w = {3'd0, quiz_time} * 10'd24; // 15*24 = 360
     wire quiz_bar_fg = quiz_bar_bg && ((x1 - 10'd136) < qbar_w);
-    wire quiz_cta    = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6);
-    wire quiz_cta_bd = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd200, 10'd330, 10'd439, 10'd358, 4'd6, 3'd2);
+    wire quiz_cta    = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd188, 10'd330, 10'd451, 10'd358, 4'd6);
+    wire quiz_cta_bd = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd188, 10'd330, 10'd451, 10'd358, 4'd6, 3'd2);
     wire in_gbadge  = (scr1 == 3'd2) && in_rbox(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4);
     wire gbadge_bd  = (scr1 == 3'd2) && in_rbox_edge(x1, y1, 10'd520, 10'd10, 10'd591, 10'd38, 4'd4, 3'd2);
 
@@ -1069,6 +1095,8 @@ module renderer (
                 rgb = anim_cnt[3] ? 12'hf55 : 12'hfc2;
             else if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && ice_blocking)
                 rgb = 12'h7ef;
+            else if ((scr1 == 3'd1 && cr1 == 5'd24) || (scr1 == 3'd0 && cr1 == 5'd22 && cc1 < 7'd20))
+                rgb = (hid_mode == 2'd1) ? 12'h4f9 : (hid_mode == 2'd2) ? 12'h6ef : 12'h9ab;
             else if (scr1 == 3'd1 && start_cta)
                 rgb = 12'hfff;
             else

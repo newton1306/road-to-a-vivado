@@ -22,7 +22,7 @@ module tb_renderer;
     reg [6:0] quiz_time = 7'd12;
     reg [9:0] mx = 10'd316, my = 10'd196;
     reg m_act = 1'b0, dragging = 1'b0;
-    reg [1:0] dslot = 2'd0;
+    reg [1:0] dslot = 2'd0, hid_mode = 2'd1;
     wire [3:0] vr, vg, vb;
     wire hs_out, vs_out;
     reg fail = 0;
@@ -40,7 +40,7 @@ module tb_renderer;
         .tray_h0(th0), .tray_h1(th1), .tray_h2(th2),
         .score(score), .grade(grade), .move_time(move_time), .ice_time(ice_time), .rot_time(rot_time),
         .qa(qa), .qb(qb), .qop(qop), .qans(qans), .quiz_time(quiz_time), .final_grade(final_grade),
-        .mouse_x(mx), .mouse_y(my), .mouse_active(m_act), .dragging(dragging), .drag_slot(dslot),
+        .mouse_x(mx), .mouse_y(my), .mouse_active(m_act), .hid_mode(hid_mode), .dragging(dragging), .drag_slot(dslot),
         .vga_r(vr), .vga_g(vg), .vga_b(vb), .hs_out(hs_out), .vs_out(vs_out)
     );
 

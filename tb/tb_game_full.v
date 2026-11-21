@@ -29,16 +29,20 @@ module tb_game_full;
     defparam dut.u_in.DEBOUNCE_CYCLES = 4;
     defparam dut.u_tick.TICK_CYCLES = 100;
     defparam dut.u_seg.DIV = 8;
-    defparam dut.u_mouse.INIT_WAIT = 10;
-    defparam dut.u_mouse.INHIBIT_CYCLES = 16;
-    defparam dut.u_mouse.RETRY_WAIT = 20;
-    defparam dut.u_mouse.PKT_TIMEOUT = 400;
+    defparam dut.u_hid.LISTEN_CYCLES = 300;
+    defparam dut.u_hid.INHIBIT_CYCLES = 40;
+    defparam dut.u_hid.RTS_CYCLES = 12;
+    defparam dut.u_hid.REL_SETTLE = 2;
+    defparam dut.u_hid.CMD_TIMEOUT = 4000;
+    defparam dut.u_hid.ID_WAIT = 700;
+    defparam dut.u_hid.BIT_TIMEOUT = 800;
+    defparam dut.u_hid.RETRY_CYCLES = 600;
     always #5 CLK = ~CLK;
 
-    task ps2_recv_f4;
+    task ps2_recv_cmd;
         integer k;
         begin
-            wait (dut.u_mouse.st === 3'd1);
+            wait (dut.u_hid.ll_st === 4'd2); // L_TX_INHIBIT
             wait (PS2_CLK === 1'b0);
             wait (PS2_CLK === 1'b1 && PS2_DATA === 1'b0);
             repeat (60) @(posedge CLK);
@@ -299,9 +303,14 @@ module tb_game_full;
         // 7. End-to-end PS/2 Mouse drag-and-drop from Tray Slot 0 onto Board (2,2) + Demo jump switches
         reset_game(3'd0);
         force dut.u_gc.tray0 = 4'd9; // 1x1 block in Slot 0
-        ps2_recv_f4();
+        ps2_recv_cmd();              // 0xFF Reset
         ps2_send_byte(8'hFA);
-        repeat (20) @(posedge CLK);
+        ps2_send_byte(8'hAA);
+        ps2_send_byte(8'h00);        // Mouse ID
+        ps2_recv_cmd();              // 0xF4 Enable Data Reporting
+        ps2_send_byte(8'hFA);
+        repeat (40) @(posedge CLK);
+        if (!dut.mouse_active || LED16_G !== 1'b1) begin ok = 0; if (fail_id == 0) fail_id = 89; end
         // Move cursor from center (320, 240) to Slot 0 (208, 390): dx=-112, dy=+150 screen
         ps2_move_step(1'b0, -9'sd112, 9'sd150);
         // Press left button to grab Slot 0
@@ -324,8 +333,40 @@ module tb_game_full;
             ok = 0; if (fail_id == 0) fail_id = 94;
         end
 
+        // 8. End-to-end PS/2 Keyboard fallback: 0xFF/0xF2/0xF4 init + Right + Down + '2' + Space places Tray 1 at (1,1) -> cell 9
+        reset_game(3'd0);
+        force dut.u_gc.tray1 = 4'd9; // 1x1 block in Slot 1
+        ps2_recv_cmd();              // 0xFF Reset
+        ps2_send_byte(8'hFA);
+        ps2_send_byte(8'hAA);
+        ps2_recv_cmd();              // 0xF2 Read ID
+        ps2_send_byte(8'hFA);
+        ps2_send_byte(8'hAB);
+        ps2_send_byte(8'h83);        // Keyboard ID
+        ps2_recv_cmd();              // 0xF4 Enable Scanning
+        ps2_send_byte(8'hFA);
+        repeat (40) @(posedge CLK);
+        if (!dut.kbd_active) begin ok = 0; if (fail_id == 0) fail_id = 95; end
+        ps2_send_byte(8'hE0); ps2_send_byte(8'h74); // Right Arrow -> col=1
+        ps2_send_byte(8'hE0); ps2_send_byte(8'h72); // Down Arrow  -> row=1
+        ps2_send_byte(8'h1E);                       // '2' -> Slot 1
+        ps2_send_byte(8'h29);                       // Space -> Place!
+        ps2_send_byte(8'hF0); ps2_send_byte(8'h29); // Release Space
+        wait_state(5'd1, 96);
+        if (dut.occupied[9] !== 1'b1 || dut.score !== 14'd1) begin
+            ok = 0; if (fail_id == 0) fail_id = 97;
+        end
+        release dut.u_gc.tray1;
+
         if (ok) $display("PASS game_full");
         else $display("FAIL game_full: err=%0d state=%0d grade=%0d score=%0d", fail_id, dut.u_gc.state, dut.grade, dut.score);
+        $finish;
+    end
+
+    initial begin
+        #20000000;
+        $display("FAIL game_full: watchdog timeout fail_id=%0d state=%0d hid_st=%0d ll_st=%0d dev_mode=%0d",
+                 fail_id, dut.u_gc.state, dut.u_hid.mgr_st, dut.u_hid.ll_st, dut.u_hid.dev_mode);
         $finish;
     end
 endmodule
