@@ -17,3 +17,5 @@ build/
 *.ip_user_files/
 *.hw/
 .DS_Store
+.Xil/
+clockInfo.txt

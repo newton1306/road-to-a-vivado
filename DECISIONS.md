@@ -63,5 +63,7 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
 - Verification THIS session: 24/24 tbs PASS (new tb_head_text); offscreen raw framebuffer dumps of START/PLAY/QUIZ/OVER/WIN converted to PNG and visually inspected. Vivado build: 0 errors, 0 critical warnings, WNS=8.316ns; flashed SRAM via openFPGALoader -b nexys_a7_100 (Load 100%, done 1). On-monitor look NOT VERIFIED by the agent.
 
 ## 2026-11-21 — release tag
-- User asked to save the repo as "vv1.0.0". DECIDED: create annotated `v1.0.0` as the canonical release tag and a lightweight `vv1.0.0` alias on the same commit (covers the literal request and standard semver). Local only: the repo has no remote configured, so nothing is pushed.
+- User asked to save the repo as "vv1.0.0". DECIDED: create annotated `v1.0.0` as the canonical release tag and a lightweight `vv1.0.0` alias on the same commit (covers the literal request and standard semver).
+- User then asked to publish to GitHub for other agents. DECIDED: private repo `newton1306/road-to-a-vivado`, branch `main`, tags `v1.0.0`/`vv1.0.0` + `flash-m*`, and a GitHub Release `v1.0.0`. Reason: private by default (no public exposure without asking); name matches the project without spaces/parens; agent context files (AGENTS.md, CLAUDE.md, GEMINI.md, .cursor, .github) are already tracked so other agents can continue.
+- Repo hygiene for the published release: stop tracking Vivado-generated `.Xil/top_propImpl.xdc` and `clockInfo.txt` (now gitignored); README refreshed to the current 24-tb / START / CPU-reset / WNS=8.316ns state.
 
