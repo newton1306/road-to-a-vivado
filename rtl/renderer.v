@@ -1006,9 +1006,9 @@ module renderer (
 
         // Text overlays
         if (text_pix && scr1 != 3'd5) begin
-            if (scr1 == 3'd0 && cr1 == 5'd17 && rot_warn)
+            if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && rot_warn)
                 rgb = anim_cnt[3] ? 12'hf55 : 12'hfc2;
-            else if (scr1 == 3'd0 && cr1 == 5'd17 && ice_blocking)
+            else if (scr1 == 3'd0 && cr1 == 5'd17 && cc1 < 7'd24 && ice_blocking)
                 rgb = 12'h7ef;
             else if (scr1 == 3'd1 && start_cta)
                 rgb = 12'hfff;
