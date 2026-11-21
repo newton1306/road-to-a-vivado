@@ -8,6 +8,7 @@
 - Failing tests: none
 - Blockers: none. Vivado via Docker wrapper (`vivado.sh`) works.
 - Last flash-ready tag: flash-m6
+- Release tag: v1.0.0 (alias vv1.0.0) on the flash-m6 UI/reset milestone
 - BOARD: build/top.bit flashed via openFPGALoader -b nexys_a7_100; Load SRAM 100%, done 1. Volatile: reflash after power cycle.
 - Tools: shell zsh, git, python3; iverilog/vvp at $HOME/.local/iverilog/bin; Vivado 2024.2 via /Users/preaw/Documents/Preaw_Project-NT/vivado.sh (Docker); openFPGALoader v1.2.0.
 - Env notes: brief folder is docs/for-agent-brief/ (hyphens, READ-ONLY). Clock pin E3 per official Digilent XDC.
