@@ -27,6 +27,15 @@
 ## Session start
 Read AGENTS.md, STATE.md, TASKS.md, then only docs/INTERFACES.md entries for the next module, the relevant spec section, DECISIONS.md if needed. Run `git status` + `scripts/run_tests.sh`. Trust the repo over STATE.md; fix STATE.md silently. Continue immediately.
 
+## Fresh-clone onboarding (new machine/agent)
+1. Clone `https://github.com/newton1306/road-to-a-vivado` (private; ask the owner for collaborator access). Latest release: `v1.0.0` (alias `vv1.0.0`); milestone tags `flash-m0..flash-m6`.
+2. Read AGENTS.md, STATE.md, TASKS.md, docs/INTERFACES.md, docs/CONTROLS.md, DECISIONS.md, then docs/for-agent-brief/game_brief_implement.md.
+3. Toolchain (machine-specific, NOT in the repo):
+   - iverilog/vvp 14.0 at `$HOME/.local/iverilog/bin` (scripts/run_tests.sh expects that path). Build from source if absent, or point run_tests.sh at your iverilog.
+   - Vivado 2024.2 via `/Users/preaw/Documents/Preaw_Project-NT/vivado.sh` (Docker image `vivado-base:2024.2`, workspace mounted at `/workspace`). Locate the wrapper if the workspace moved.
+   - openFPGALoader v1.2.0 at `/opt/homebrew/bin/openFPGALoader`; board name `nexys_a7_100`.
+4. `bash scripts/run_tests.sh` -> 24/24 PASS. Then continue at STATE.md NEXT STEP and follow Session start/end.
+
 ## Session end (on "wrap up" or low quota)
 Leave repo consistent, commit, update STATE.md with unambiguous NEXT STEP, print final commit hash + Resume prompt.
 
