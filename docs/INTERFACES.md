@@ -72,10 +72,11 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `clk`, `rst_n`, `trigger` (spawn), `finish` (deactivate after explode), `rotate_en` (90 deg CW pos), `occupied[63:0]`, `rand[15:0]`, `move_pulse`, `clear_mask[63:0]`, `clear_valid`
 - out: `active`, `pos[5:0]`, `count[3:0]` (8 down to 0), `defused` (combinational), `exploded` (combinational: `active && count==0 && !defused`)
 
-## ps2_hid #(LISTEN_CYCLES=6250000, INHIBIT_CYCLES=2750, RTS_CYCLES=550, REL_SETTLE=16, CMD_TIMEOUT=12500000, ID_WAIT=1500000, BIT_TIMEOUT=250000, RETRY_CYCLES=25000000)
+## ps2_hid #(LISTEN_CYCLES=6250000, INHIBIT_CYCLES=2750, RTS_CYCLES=550, REL_SETTLE=25, CMD_TIMEOUT=12500000, ID_WAIT=1500000, BAT_TIMEOUT=37500000, BIT_TIMEOUT=250000, RETRY_CYCLES=25000000)
 - in: `clk`, `rst_n`
 - inout: `ps2_clk`, `ps2_data` (open-drain; onboard PIC24 USB-HID Boot Mouse/Keyboard bridge)
 - out: `dev_mode[1:0]` (0=none, 1=mouse, 2=keyboard), `mouse_active`, `kbd_active`, `rx_activity`
+- out (debug): `dbg_mgr_st[3:0]`, `dbg_last_rx[7:0]`, `dbg_rx_cnt[3:0]`, `dbg_lines[1:0]` (`{c_clean, d_clean}`)
 - out (mouse): `mouse_x[9:0]` (0..639), `mouse_y[9:0]` (0..479), `btn_left`, `btn_right`, `left_press`, `left_release`, `right_press`
 - out (keyboard): `kbd_up`, `kbd_down`, `kbd_left`, `kbd_right`, `kbd_confirm`, `kbd_slot_set`, `kbd_slot_val[1:0]`, `kbd_cycle_slot`, `kbd_quiz_toggle[3:0]`
 
@@ -99,7 +100,7 @@ Board cell index = `row*8 + col` (row0 top). Vector bit `i` = cell i.
 - in: `tray_mask0/1/2[24:0]`, `tray_color0/1/2[2:0]`, `tray_w0/1/2[2:0]`, `tray_h0/1/2[2:0]`
 - in: `score[13:0]`, `grade[2:0]`, `move_time[5:0]`, `ice_time[5:0]`, `rot_time[5:0]`
 - in: `qa[3:0]`, `qb[3:0]`, `qop[1:0]`, `qans[3:0]`, `quiz_time[6:0]`, `final_grade[2:0]`
-- in: `mouse_x[9:0]`, `mouse_y[9:0]`, `mouse_active`, `hid_mode[1:0]`, `dragging`, `drag_slot[1:0]`
+- in: `mouse_x[9:0]`, `mouse_y[9:0]`, `mouse_active`, `hid_mode[1:0]`, `hid_dbg_st[3:0]`, `hid_dbg_rx[7:0]`, `hid_dbg_cnt[3:0]`, `hid_dbg_lines[1:0]`, `dragging`, `drag_slot[1:0]`
 - in: `pred_clear_mask[63:0]`, `fx_clear_mask[63:0]`, `fx_phase[4:0]`, `cut_mode[1:0]`, `cut_old_grade[2:0]`, `cut_new_grade[2:0]`, `cut_old_score[13:0]`, `cut_new_score[13:0]`
 - out: `vga_r[3:0]`, `vga_g[3:0]`, `vga_b[3:0]`, `hs_out`, `vs_out` (all registered & pipeline-aligned)
 

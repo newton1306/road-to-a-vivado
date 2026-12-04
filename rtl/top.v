@@ -120,6 +120,9 @@ module top (
 
     wire [1:0] hid_mode;
     wire mouse_active, kbd_active, rx_activity;
+    wire [3:0] hid_dbg_st, hid_dbg_cnt;
+    wire [7:0] hid_dbg_rx;
+    wire [1:0] hid_dbg_lines;
     wire [9:0] mouse_x, mouse_y;
     wire mouse_btn_left, mouse_btn_right;
     wire mouse_left_press, mouse_left_release, mouse_right_press;
@@ -133,6 +136,8 @@ module top (
         .ps2_clk(PS2_CLK), .ps2_data(PS2_DATA),
         .dev_mode(hid_mode), .mouse_active(mouse_active), .kbd_active(kbd_active),
         .rx_activity(rx_activity),
+        .dbg_mgr_st(hid_dbg_st), .dbg_last_rx(hid_dbg_rx),
+        .dbg_rx_cnt(hid_dbg_cnt), .dbg_lines(hid_dbg_lines),
         .mouse_x(mouse_x), .mouse_y(mouse_y),
         .btn_left(mouse_btn_left), .btn_right(mouse_btn_right),
         .left_press(mouse_left_press), .left_release(mouse_left_release),
@@ -375,6 +380,8 @@ module top (
         .qa(qa), .qb(qb), .qop(qop), .qans(eff_qans), .quiz_time(quiz_time),
         .final_grade(gc_final_grade),
         .mouse_x(mouse_x), .mouse_y(mouse_y), .mouse_active(mouse_active), .hid_mode(hid_mode),
+        .hid_dbg_st(hid_dbg_st), .hid_dbg_rx(hid_dbg_rx),
+        .hid_dbg_cnt(hid_dbg_cnt), .hid_dbg_lines(hid_dbg_lines),
         .dragging(gc_dragging), .drag_slot(gc_drag_slot),
         .pred_clear_mask(pred_clear_mask), .fx_clear_mask(gc_fx_mask),
         .fx_phase(gc_fx_phase), .cut_mode(gc_cut_mode),

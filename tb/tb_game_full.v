@@ -37,6 +37,7 @@ module tb_game_full;
     defparam dut.u_hid.REL_SETTLE = 2;
     defparam dut.u_hid.CMD_TIMEOUT = 4000;
     defparam dut.u_hid.ID_WAIT = 700;
+    defparam dut.u_hid.BAT_TIMEOUT = 4000;
     defparam dut.u_hid.BIT_TIMEOUT = 800;
     defparam dut.u_hid.RETRY_CYCLES = 600;
     always #5 CLK = ~CLK;

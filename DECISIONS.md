@@ -115,3 +115,10 @@ Decisions are logged so a fresh agent continues identically. Format: date, quest
   - Both mascots idle cleanly in bottom-left (`goose`) and bottom-right (`ppeem`) of `PLAY` without overlapping the tray or `J5:` label. Grade Promotion launches `cut_mode = 1` (`goose` flies to center with golden aura/energy beam + `+50` power bonus applied at mid-cutscene `fx_phase = 16`); Quiz Demotion launches `cut_mode = 2` (`ppeem` flies to center swinging `club32` down with impact starburst onto center score pill while resetting score to `floor_of(grade - 1)`).
 - **Legend Fix:**
   - Updated right-side `LEGEND` `ICE CELL`, `GREEN GHOST`, and `RED GHOST` icons to match the real board visuals (frosted cyan overlay with `9ef` border & `cff` frost cracks; low-opacity checkerboard dithered ghost outlines `4f9/3a6` and `f45/a23` over navy wells).
+
+## 2026-12-04 — PS/2 HID Mouse Reliability Hardening & Live `J5:` Wire Telemetry
+- **Diff check (`v3.0.0` vs `v3.0.1`):** Confirmed zero changes to `ps2_hid.v`, `PS2_CLK/DATA` pins, or cursor logic between working `v3.0.0` and `v3.0.1`.
+- **Root-cause hardenings in `rtl/ps2_hid.v`:**
+  - Eliminated false `DEV_KBD` misclassification on `0xF2` Read ID timeout (kept `DEV_NONE` so mice never get permanently locked out of cursor/movement parsing).
+  - Widened `BAT_TIMEOUT` to `1.5 s` (`37,500,000` cycles), tightened debounce to `4` cycles (`160 ns`) matching Digilent's `150 ns`, triggered RX unconditionally on `clk_fall`, waited for `(c_clean && d_clean)` bus idle after TX ACK, added alternating `0xFF`-skip (`0xF2 -> 0xF4`) recovery for mice that hang on `0xFF`, and ensured 1st passive 3-byte mouse packet promotes `DEV_MOUSE` and moves immediately without getting interrupted by `RETRY_CYCLES` mid-packet.
+  - Exported `dbg_mgr_st`, `dbg_last_rx`, `dbg_rx_cnt`, `dbg_lines` to `renderer.v` (`J5: Ws:XX CDn`) so USB-HID / PIC24 link state is directly visible on VGA whenever `hid_mode == 0`.

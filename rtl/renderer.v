@@ -48,6 +48,10 @@ module renderer (
     input  wire [9:0] mouse_y,
     input  wire mouse_active,
     input  wire [1:0] hid_mode,
+    input  wire [3:0] hid_dbg_st,
+    input  wire [7:0] hid_dbg_rx,
+    input  wire [3:0] hid_dbg_cnt,
+    input  wire [1:0] hid_dbg_lines,
     input  wire dragging,
     input  wire [1:0] drag_slot,
     input  wire [63:0] pred_clear_mask,
@@ -434,22 +438,44 @@ module renderer (
     wire has_ice = (|ice);
     wire rot_warn = (scr1 == 3'd0) && (grade == 3'd4) && (rot_time <= 6'd3) && (rot_time != 6'd0);
 
+    function [7:0] ahex; input [3:0] d;
+        begin ahex = (d < 4'd10) ? {4'h3, d} : (8'h41 + {4'd0, d - 4'd10}); end
+    endfunction
+
     function [7:0] hid_ch;
         input [1:0] mode;
-        input [3:0] idx; // 0..8 -> "MOUSE OK!" / "KEYBD OK!" / "WAIT...  "
+        input [3:0] idx; // 0..8 -> "MOUSE OK!" / "KEYBD OK!" / "Ws:XX CDn"
+        input [3:0] st, cnt;
+        input [7:0] lrx;
+        input [1:0] lines;
         begin
-            case (idx)
-                4'd0: hid_ch = (mode == 2'd1) ? 8'h4D : (mode == 2'd2) ? 8'h4B : 8'h57; // M/K/W
-                4'd1: hid_ch = (mode == 2'd1) ? 8'h4F : (mode == 2'd2) ? 8'h45 : 8'h41; // O/E/A
-                4'd2: hid_ch = (mode == 2'd1) ? 8'h55 : (mode == 2'd2) ? 8'h59 : 8'h49; // U/Y/I
-                4'd3: hid_ch = (mode == 2'd1) ? 8'h53 : (mode == 2'd2) ? 8'h42 : 8'h54; // S/B/T
-                4'd4: hid_ch = (mode == 2'd1) ? 8'h45 : (mode == 2'd2) ? 8'h44 : 8'h2E; // E/D/.
-                4'd5: hid_ch = (mode == 2'd0) ? 8'h2E : 8'h20;
-                4'd6: hid_ch = (mode == 2'd0) ? 8'h2E : 8'h4F; // ./O
-                4'd7: hid_ch = (mode == 2'd0) ? 8'h20 : 8'h4B; //  /K
-                4'd8: hid_ch = (mode == 2'd0) ? 8'h20 : 8'h21; //  /!
-                default: hid_ch = 8'h20;
-            endcase
+            if (mode == 2'd0) begin
+                case (idx)
+                    4'd0: hid_ch = 8'h57; // W
+                    4'd1: hid_ch = ahex(st);
+                    4'd2: hid_ch = 8'h3A; // :
+                    4'd3: hid_ch = ahex(lrx[7:4]);
+                    4'd4: hid_ch = ahex(lrx[3:0]);
+                    4'd5: hid_ch = 8'h20;
+                    4'd6: hid_ch = lines[1] ? 8'h31 : 8'h30; // PS2_CLK
+                    4'd7: hid_ch = lines[0] ? 8'h31 : 8'h30; // PS2_DATA
+                    4'd8: hid_ch = ahex(cnt);
+                    default: hid_ch = 8'h20;
+                endcase
+            end else begin
+                case (idx)
+                    4'd0: hid_ch = (mode == 2'd1) ? 8'h4D : 8'h4B; // M/K
+                    4'd1: hid_ch = (mode == 2'd1) ? 8'h4F : 8'h45; // O/E
+                    4'd2: hid_ch = (mode == 2'd1) ? 8'h55 : 8'h59; // U/Y
+                    4'd3: hid_ch = (mode == 2'd1) ? 8'h53 : 8'h42; // S/B
+                    4'd4: hid_ch = (mode == 2'd1) ? 8'h45 : 8'h44; // E/D
+                    4'd5: hid_ch = 8'h20;
+                    4'd6: hid_ch = 8'h4F; // O
+                    4'd7: hid_ch = 8'h4B; // K
+                    4'd8: hid_ch = 8'h21; // !
+                    default: hid_ch = 8'h20;
+                endcase
+            end
         end
     endfunction
 
@@ -679,7 +705,7 @@ module renderer (
                 end
                 // USB HID status label (row 22, cc=6..14 -> x=48..119, clear of tray x=144)
                 if (cr1 == 5'd22 && cc1 >= 7'd6 && cc1 <= 7'd14) begin
-                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd6);
+                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd6, hid_dbg_st, hid_dbg_cnt, hid_dbg_rx, hid_dbg_lines);
                 end
                 // Tray labels (row 28)
                 if (cr1 == 5'd28) begin
@@ -712,7 +738,7 @@ module renderer (
             3'd1: begin // START
                 if (cr1 == 5'd10 && cc1 == 7'd41) dyn_ch = gletter(grade);
                 if (cr1 == 5'd24 && cc1 >= 7'd39 && cc1 <= 7'd47)
-                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd39);
+                    dyn_ch = hid_ch(hid_mode, cc1 - 7'd39, hid_dbg_st, hid_dbg_cnt, hid_dbg_rx, hid_dbg_lines);
             end
             3'd2: begin // QUIZ
                 if (cr1 == 5'd1 && cc1 == 7'd72) dyn_ch = gletter(grade);

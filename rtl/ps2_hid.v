@@ -5,9 +5,10 @@ module ps2_hid #(
     parameter LISTEN_CYCLES  = 6250000,  // 250 ms passive listen on startup at 25 MHz
     parameter INHIBIT_CYCLES = 2750,     // 110 us clock inhibit (>= 100 us spec)
     parameter RTS_CYCLES     = 550,      // 22 us start-bit hold before clock release
-    parameter REL_SETTLE     = 16,       // ~0.64 us pull-up settle (matches Digilent Ps2Interface)
+    parameter REL_SETTLE     = 25,       // ~1.0 us pull-up settle (25 MHz -> matches Digilent 63@100MHz)
     parameter CMD_TIMEOUT    = 12500000, // 500 ms max wait for command ACK / BAT
     parameter ID_WAIT        = 1500000,  // 60 ms window to receive 2nd ID byte (0x00 / 0x83)
+    parameter BAT_TIMEOUT    = 37500000, // 1.5 s max wait for USB mouse BAT (0xAA) after 0xFF
     parameter BIT_TIMEOUT    = 250000,   // 10 ms mid-frame / mid-packet timeout resync
     parameter RETRY_CYCLES   = 25000000  // 1.0 s idle retry interval when no device yet
 )(
@@ -20,6 +21,10 @@ module ps2_hid #(
     output wire mouse_active,
     output wire kbd_active,
     output reg  rx_activity,      // 1-clk pulse on every valid PS/2 byte received
+    output wire [3:0] dbg_mgr_st,
+    output reg  [7:0] dbg_last_rx,
+    output reg  [3:0] dbg_rx_cnt,
+    output wire [1:0] dbg_lines,
     // Mouse outputs (640x480 screen coordinates)
     output reg  [9:0] mouse_x,
     output reg  [9:0] mouse_y,
@@ -70,7 +75,7 @@ module ps2_hid #(
             if (c_sync[1] != c_inter) begin
                 c_inter <= c_sync[1];
                 c_cnt   <= 3'd0;
-            end else if (c_cnt == 3'd7) begin
+            end else if (c_cnt == 3'd3) begin
                 c_clean <= c_inter;
             end else begin
                 c_cnt <= c_cnt + 3'd1;
@@ -79,7 +84,7 @@ module ps2_hid #(
             if (d_sync[1] != d_inter) begin
                 d_inter <= d_sync[1];
                 d_cnt   <= 3'd0;
-            end else if (d_cnt == 3'd7) begin
+            end else if (d_cnt == 3'd3) begin
                 d_clean <= d_inter;
             end else begin
                 d_cnt <= d_cnt + 3'd1;
@@ -91,6 +96,7 @@ module ps2_hid #(
 
     wire clk_fall = c_prev && !c_clean;
     wire clk_rise = !c_prev && c_clean;
+    assign dbg_lines = {c_clean, d_clean};
 
     // -----------------------------------------------------------------------
     // Low-level PS/2 Byte Transceiver (RX always idle-ready; TX 11-clk framed)
@@ -110,6 +116,7 @@ module ps2_hid #(
     reg [23:0] ll_timer;
     reg [3:0]  ll_bit;
     reg [9:0]  ll_tx_shift; // {stop(1), parity, data[7:0]}
+    reg        ll_rx_start;
     reg [7:0]  ll_rx_data;
     reg        ll_rx_par;
     reg        tx_req;
@@ -125,6 +132,7 @@ module ps2_hid #(
             ll_timer    <= 24'd0;
             ll_bit      <= 4'd0;
             ll_tx_shift <= 10'd0;
+            ll_rx_start <= 1'b1;
             ll_rx_data  <= 8'd0;
             ll_rx_par   <= 1'b0;
             ps2_clk_oe  <= 1'b0;
@@ -144,11 +152,12 @@ module ps2_hid #(
                     ps2_clk_oe  <= 1'b0;
                     ps2_data_oe <= 1'b0;
                     ll_bit      <= 4'd0;
-                    if (clk_fall && d_clean == 1'b0) begin
-                        // Start bit (0) received from device
-                        ll_bit   <= 4'd1;
-                        ll_timer <= BIT_TIMEOUT[23:0];
-                        ll_st    <= L_RX_BITS;
+                    if (clk_fall) begin
+                        // Start bit (bit 0) on falling PS2_CLK (unconditional like Digilent Ps2Interface)
+                        ll_rx_start <= d_clean;
+                        ll_bit      <= 4'd1;
+                        ll_timer    <= BIT_TIMEOUT[23:0];
+                        ll_st       <= L_RX_BITS;
                     end else if (tx_req) begin
                         // Begin host-to-device TX
                         ps2_clk_oe  <= 1'b1;
@@ -168,8 +177,8 @@ module ps2_hid #(
                             ll_rx_par <= d_clean;
                             ll_bit    <= 4'd10;
                         end else begin
-                            // Stop bit: verify stop==1 and odd parity
-                            if (d_clean == 1'b1 && (ll_rx_par == ~(^ll_rx_data))) begin
+                            // Stop bit: verify start==0, stop==1, and odd parity
+                            if (ll_rx_start == 1'b0 && d_clean == 1'b1 && (ll_rx_par == ~(^ll_rx_data))) begin
                                 rx_valid    <= 1'b1;
                                 rx_byte     <= ll_rx_data;
                                 rx_activity <= 1'b1;
@@ -289,7 +298,7 @@ module ps2_hid #(
 
                 L_TX_ACK_RISE: begin
                     ps2_data_oe <= 1'b0;
-                    if (clk_rise || ll_timer == 24'd0) begin
+                    if ((c_clean && d_clean) || ll_timer == 24'd0) begin
                         tx_done <= 1'b1;
                         ll_st   <= L_IDLE;
                     end else begin
@@ -319,7 +328,8 @@ module ps2_hid #(
                      M_ACTIVE      = 4'd11;
 
     reg [3:0]  mgr_st;
-    reg [24:0] mgr_timer;
+    reg [25:0] mgr_timer;
+    reg        skip_ff_next;
     reg [1:0]  pkt_idx;
     reg [7:0]  pkt_b0, pkt_b1;
     reg [23:0] pkt_timer;
@@ -329,6 +339,8 @@ module ps2_hid #(
     reg [3:0]  quiz_held;
     reg [21:0] quiet_cnt;
 
+    assign dbg_mgr_st = mgr_st;
+
     wire signed [10:0] dx_ext = {{2{pkt_b0[4]}}, pkt_b0[4], pkt_b1};
     wire signed [10:0] dy_ext = {{2{pkt_b0[5]}}, pkt_b0[5], rx_byte};
     wire signed [10:0] next_x = $signed({1'b0, mouse_x}) + dx_ext;
@@ -337,10 +349,13 @@ module ps2_hid #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             mgr_st          <= M_LISTEN;
-            mgr_timer       <= LISTEN_CYCLES[24:0];
+            mgr_timer       <= LISTEN_CYCLES[25:0];
+            skip_ff_next    <= 1'b0;
             tx_req          <= 1'b0;
             tx_cmd          <= 8'hFF;
             dev_mode        <= DEV_NONE;
+            dbg_last_rx     <= 8'd0;
+            dbg_rx_cnt      <= 4'd0;
             pkt_idx         <= 2'd0;
             pkt_b0          <= 8'd0;
             pkt_b1          <= 8'd0;
@@ -368,6 +383,10 @@ module ps2_hid #(
             kbd_quiz_toggle <= 4'd0;
         end else begin
             tx_req          <= 1'b0;
+            if (rx_valid) begin
+                dbg_last_rx <= rx_byte;
+                dbg_rx_cnt  <= dbg_rx_cnt + 4'd1;
+            end
             left_press      <= 1'b0;
             left_release    <= 1'b0;
             right_press     <= 1'b0;
@@ -385,7 +404,7 @@ module ps2_hid #(
                     if (rx_valid) begin
                         if (rx_byte == 8'hAA) begin
                             // Device just powered/plugged and sent BAT -> wait for 0x00 ID
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_BAT_ID;
                         end else if (rx_byte == 8'hF0 || rx_byte == 8'hE0) begin
                             // Definitely a keyboard key sequence already streaming
@@ -394,19 +413,23 @@ module ps2_hid #(
                             is_ext   <= (rx_byte == 8'hE0);
                             mgr_st   <= M_ACTIVE;
                         end else if (rx_byte != 8'hFA && rx_byte != 8'h00) begin
-                            // Active device byte arrived before init
+                            // Active device byte arrived before init -> monitor in M_ACTIVE
                             if (rx_byte[3] == 1'b1) begin
-                                // Wait for next bytes or let parser decode
                                 pkt_b0    <= rx_byte;
                                 pkt_idx   <= 2'd1;
                                 pkt_timer <= BIT_TIMEOUT[23:0];
                                 mgr_st    <= M_ACTIVE;
                             end
                         end
-                    end else if (mgr_timer == 25'd0) begin
-                        mgr_st <= M_SEND_FF;
+                    end else if (mgr_timer == 26'd0) begin
+                        if (skip_ff_next) begin
+                            skip_ff_next <= 1'b0;
+                            mgr_st       <= M_SEND_F2;
+                        end else begin
+                            mgr_st <= M_SEND_FF;
+                        end
                     end else begin
-                        mgr_timer <= mgr_timer - 25'd1;
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
@@ -414,52 +437,62 @@ module ps2_hid #(
                     if (ll_st == L_IDLE) begin
                         tx_cmd    <= 8'hFF; // Reset
                         tx_req    <= 1'b1;
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                         mgr_st    <= M_WAIT_FF_ACK;
-                    end else if (mgr_timer == 25'd0) begin
-                        mgr_timer <= RETRY_CYCLES[24:0];
+                    end else if (mgr_timer == 26'd0) begin
+                        mgr_timer <= RETRY_CYCLES[25:0];
                         mgr_st    <= M_LISTEN;
                     end else begin
-                        mgr_timer <= mgr_timer - 25'd1;
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
                 M_WAIT_FF_ACK: begin
                     if (tx_done && !tx_ok) begin
-                        // No device pulled ACK -> retry later
-                        mgr_timer <= RETRY_CYCLES[24:0];
-                        mgr_st    <= M_LISTEN;
+                        // No device pulled ACK on 0xFF -> try direct 0xF2/0xF4 next cycle
+                        skip_ff_next <= 1'b1;
+                        mgr_timer    <= RETRY_CYCLES[25:0];
+                        mgr_st       <= M_LISTEN;
                     end else if (rx_valid) begin
                         if (rx_byte == 8'hFA) begin
-                            mgr_timer <= CMD_TIMEOUT[24:0];
+                            mgr_timer <= BAT_TIMEOUT[25:0];
                             mgr_st    <= M_WAIT_BAT;
                         end else if (rx_byte == 8'hAA) begin
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_BAT_ID;
                         end else begin
-                            mgr_st <= M_SEND_F2;
+                            skip_ff_next <= 1'b1;
+                            mgr_st       <= M_SEND_F2;
                         end
                     end else if (tx_done && tx_ok) begin
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                     end else if (ll_st == L_IDLE || ll_st == L_RX_BITS) begin
-                        if (mgr_timer == 25'd0) mgr_st <= M_SEND_F2;
-                        else mgr_timer <= mgr_timer - 25'd1;
+                        if (mgr_timer == 26'd0) begin
+                            skip_ff_next <= 1'b1;
+                            mgr_st       <= M_SEND_F2;
+                        end else begin
+                            mgr_timer <= mgr_timer - 26'd1;
+                        end
                     end
                 end
 
                 M_WAIT_BAT: begin
                     if (rx_valid) begin
                         if (rx_byte == 8'hAA) begin
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_BAT_ID;
                         end else begin
                             mgr_st <= M_SEND_F2;
                         end
                     end else if (tx_done && tx_ok) begin
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= BAT_TIMEOUT[25:0];
                     end else if (ll_st == L_IDLE || ll_st == L_RX_BITS) begin
-                        if (mgr_timer == 25'd0) mgr_st <= M_SEND_F2;
-                        else mgr_timer <= mgr_timer - 25'd1;
+                        if (mgr_timer == 26'd0) begin
+                            skip_ff_next <= 1'b1;
+                            mgr_st       <= M_SEND_F2;
+                        end else begin
+                            mgr_timer <= mgr_timer - 26'd1;
+                        end
                     end
                 end
 
@@ -467,10 +500,10 @@ module ps2_hid #(
                     if (rx_valid && (rx_byte == 8'h00 || rx_byte == 8'h03 || rx_byte == 8'h04)) begin
                         dev_mode <= DEV_MOUSE;
                         mgr_st   <= M_SEND_F4;
-                    end else if (rx_valid || mgr_timer == 25'd0) begin
+                    end else if (rx_valid || mgr_timer == 26'd0) begin
                         mgr_st   <= M_SEND_F2;
                     end else begin
-                        mgr_timer <= mgr_timer - 25'd1;
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
@@ -478,8 +511,12 @@ module ps2_hid #(
                     if (ll_st == L_IDLE) begin
                         tx_cmd    <= 8'hF2; // Read Device ID
                         tx_req    <= 1'b1;
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                         mgr_st    <= M_WAIT_F2_ACK;
+                    end else if (mgr_timer == 26'd0) begin
+                        mgr_st <= M_SEND_F4;
+                    end else begin
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
@@ -488,16 +525,19 @@ module ps2_hid #(
                         mgr_st <= M_SEND_F4;
                     end else if (rx_valid) begin
                         if (rx_byte == 8'hFA) begin
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_F2_ID0;
+                        end else if (rx_byte == 8'hAA) begin
+                            mgr_timer <= ID_WAIT[25:0];
+                            mgr_st    <= M_WAIT_BAT_ID;
                         end else begin
                             mgr_st <= M_SEND_F4;
                         end
                     end else if (tx_done && tx_ok) begin
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                     end else if (ll_st == L_IDLE || ll_st == L_RX_BITS) begin
-                        if (mgr_timer == 25'd0) mgr_st <= M_SEND_F4;
-                        else mgr_timer <= mgr_timer - 25'd1;
+                        if (mgr_timer == 26'd0) mgr_st <= M_SEND_F4;
+                        else mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
@@ -508,25 +548,24 @@ module ps2_hid #(
                             mgr_st   <= M_SEND_F4;
                         end else if (rx_byte == 8'hAB) begin
                             dev_mode  <= DEV_KBD;
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_F2_ID1;
                         end else begin
                             mgr_st <= M_SEND_F4;
                         end
-                    end else if (mgr_timer == 25'd0) begin
-                        // Standard XT/AT keyboards send no ID bytes after ACK!
-                        if (dev_mode == DEV_NONE) dev_mode <= DEV_KBD;
+                    end else if (mgr_timer == 26'd0) begin
+                        // Never assume Keyboard on timeout; enable streaming and detect from real bytes!
                         mgr_st <= M_SEND_F4;
                     end else begin
-                        mgr_timer <= mgr_timer - 25'd1;
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
                 M_WAIT_F2_ID1: begin
-                    if (rx_valid || mgr_timer == 25'd0) begin
+                    if (rx_valid || mgr_timer == 26'd0) begin
                         mgr_st <= M_SEND_F4;
                     end else begin
-                        mgr_timer <= mgr_timer - 25'd1;
+                        mgr_timer <= mgr_timer - 26'd1;
                     end
                 end
 
@@ -534,7 +573,7 @@ module ps2_hid #(
                     if (ll_st == L_IDLE) begin
                         tx_cmd    <= 8'hF4; // Enable Data Reporting (Mouse) / Enable Scanning (Keyboard)
                         tx_req    <= 1'b1;
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                         mgr_st    <= M_WAIT_F4_ACK;
                     end
                 end
@@ -542,27 +581,27 @@ module ps2_hid #(
                 M_WAIT_F4_ACK: begin
                     if (tx_done && !tx_ok) begin
                         if (dev_mode == DEV_NONE) begin
-                            mgr_timer <= RETRY_CYCLES[24:0];
+                            mgr_timer <= RETRY_CYCLES[25:0];
                             mgr_st    <= M_LISTEN;
                         end else begin
                             mgr_st    <= M_ACTIVE;
-                            mgr_timer <= RETRY_CYCLES[24:0];
+                            mgr_timer <= RETRY_CYCLES[25:0];
                         end
                     end else if (rx_valid && rx_byte == 8'hFA) begin
                         pkt_idx   <= 2'd0;
                         is_break  <= 1'b0;
                         is_ext    <= 1'b0;
-                        mgr_timer <= RETRY_CYCLES[24:0];
+                        mgr_timer <= RETRY_CYCLES[25:0];
                         mgr_st    <= M_ACTIVE;
                     end else if (tx_done && tx_ok) begin
-                        mgr_timer <= CMD_TIMEOUT[24:0];
+                        mgr_timer <= CMD_TIMEOUT[25:0];
                     end else if (ll_st == L_IDLE || ll_st == L_RX_BITS) begin
-                        if (mgr_timer == 25'd0) begin
+                        if (mgr_timer == 26'd0) begin
                             pkt_idx   <= 2'd0;
-                            mgr_timer <= RETRY_CYCLES[24:0];
+                            mgr_timer <= RETRY_CYCLES[25:0];
                             mgr_st    <= M_ACTIVE;
                         end else begin
-                            mgr_timer <= mgr_timer - 25'd1;
+                            mgr_timer <= mgr_timer - 26'd1;
                         end
                     end
                 end
@@ -575,12 +614,19 @@ module ps2_hid #(
                     if (rx_valid) quiet_cnt <= 22'd0;
                     else if (!(&quiet_cnt)) quiet_cnt <= quiet_cnt + 22'd1;
 
-                    // If no device confirmed yet, periodically re-check in case user hot-plugs later
-                    if (dev_mode == DEV_NONE && !rx_valid) begin
-                        if (mgr_timer == 25'd0) begin
-                            mgr_st <= M_SEND_FF;
+                    // If no device confirmed yet, periodically re-probe only after quiet idle
+                    if (dev_mode == DEV_NONE) begin
+                        if (rx_valid || ll_st != L_IDLE || pkt_idx != 2'd0) begin
+                            mgr_timer <= RETRY_CYCLES[25:0];
+                        end else if (mgr_timer == 26'd0) begin
+                            if (skip_ff_next) begin
+                                skip_ff_next <= 1'b0;
+                                mgr_st       <= M_SEND_F2;
+                            end else begin
+                                mgr_st <= M_SEND_FF;
+                            end
                         end else begin
-                            mgr_timer <= mgr_timer - 25'd1;
+                            mgr_timer <= mgr_timer - 26'd1;
                         end
                     end
 
@@ -591,10 +637,11 @@ module ps2_hid #(
                             dev_mode  <= DEV_NONE;
                             btn_left  <= 1'b0;
                             btn_right <= 1'b0;
-                            mgr_timer <= ID_WAIT[24:0];
+                            mgr_timer <= ID_WAIT[25:0];
                             mgr_st    <= M_WAIT_BAT_ID;
-                        end else if (dev_mode == DEV_MOUSE) begin
-                            // 3-byte PS/2 Mouse Stream Packet
+                        end else if (dev_mode == DEV_MOUSE || (dev_mode == DEV_NONE && (pkt_idx != 2'd0 || rx_byte[3] == 1'b1) &&
+                                     rx_byte != 8'hF0 && rx_byte != 8'hE0 && rx_byte != 8'hFA && rx_byte != 8'hFE)) begin
+                            // 3-byte PS/2 Mouse Stream Packet (also passive auto-promotes DEV_NONE -> DEV_MOUSE on 3rd byte!)
                             pkt_timer <= BIT_TIMEOUT[23:0];
                             case (pkt_idx)
                                 2'd0: begin
@@ -609,6 +656,7 @@ module ps2_hid #(
                                 end
                                 2'd2: begin
                                     pkt_idx <= 2'd0;
+                                    if (dev_mode == DEV_NONE) dev_mode <= DEV_MOUSE;
                                     if (!pkt_b0[6]) begin
                                         if (next_x < 11'sd0)        mouse_x <= 10'd0;
                                         else if (next_x > 11'sd639) mouse_x <= 10'd639;
@@ -628,7 +676,7 @@ module ps2_hid #(
                                 default: pkt_idx <= 2'd0;
                             endcase
                         end else begin
-                            // Keyboard Scan Code Set 2 (also promotes DEV_NONE -> DEV_KBD on key break/ext)
+                            // Keyboard Scan Code Set 2 (promotes DEV_NONE -> DEV_KBD on F0/E0 or non-sync key byte)
                             if (rx_byte == 8'hF0) begin
                                 is_break <= 1'b1;
                                 dev_mode <= DEV_KBD;
@@ -638,20 +686,9 @@ module ps2_hid #(
                                 dev_mode <= DEV_KBD;
                                 pkt_idx  <= 2'd0;
                             end else if (dev_mode == DEV_NONE) begin
-                                // If bytes arrive rapidly (< 1ms) with pkt_b0[3]==1 and no F0/E0, infer Mouse;
-                                // single key make followed later by F0 will flip to DEV_KBD.
-                                if (pkt_idx == 2'd0) begin
-                                    if (rx_byte[3] == 1'b1) begin
-                                        pkt_b0    <= rx_byte;
-                                        pkt_idx   <= 2'd1;
-                                        pkt_timer <= BIT_TIMEOUT[23:0];
-                                    end
-                                end else if (pkt_idx == 2'd1) begin
-                                    pkt_b1    <= rx_byte;
-                                    pkt_idx   <= 2'd2;
-                                    pkt_timer <= BIT_TIMEOUT[23:0];
-                                end else begin
-                                    dev_mode <= DEV_MOUSE;
+                                // Ignore stray ACK/Resend/00 while awaiting real keyboard break/ext
+                                if (rx_byte != 8'h00 && rx_byte != 8'hFA && rx_byte != 8'hFE) begin
+                                    dev_mode <= DEV_KBD;
                                     pkt_idx  <= 2'd0;
                                 end
                             end else begin

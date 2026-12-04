@@ -11,6 +11,9 @@ module tb_ps2_hid;
 
     wire [1:0] dev_mode;
     wire mouse_active, kbd_active, rx_activity;
+    wire [3:0] dbg_mgr_st, dbg_rx_cnt;
+    wire [7:0] dbg_last_rx;
+    wire [1:0] dbg_lines;
     wire [9:0] mouse_x, mouse_y;
     wire btn_left, btn_right, left_press, left_release, right_press;
     wire kbd_up, kbd_down, kbd_left, kbd_right, kbd_confirm;
@@ -25,6 +28,7 @@ module tb_ps2_hid;
         .REL_SETTLE(4),
         .CMD_TIMEOUT(4000),
         .ID_WAIT(700),
+        .BAT_TIMEOUT(1500),
         .BIT_TIMEOUT(800),
         .RETRY_CYCLES(600)
     ) dut (
@@ -32,6 +36,8 @@ module tb_ps2_hid;
         .ps2_clk(ps2_clk), .ps2_data(ps2_data),
         .dev_mode(dev_mode), .mouse_active(mouse_active), .kbd_active(kbd_active),
         .rx_activity(rx_activity),
+        .dbg_mgr_st(dbg_mgr_st), .dbg_last_rx(dbg_last_rx),
+        .dbg_rx_cnt(dbg_rx_cnt), .dbg_lines(dbg_lines),
         .mouse_x(mouse_x), .mouse_y(mouse_y),
         .btn_left(btn_left), .btn_right(btn_right),
         .left_press(left_press), .left_release(left_release), .right_press(right_press),
@@ -198,6 +204,26 @@ module tb_ps2_hid;
         dev_send_byte(8'hFA);
         repeat (10) @(posedge clk);
         if (!mouse_active || dev_mode !== 2'd1) fail = 1;
+
+        // ---- TEST 4: Picky Mouse Recovery (0xFF gets FA only -> no BAT -> F2 no ID -> MUST NOT falsely lock KEYBD; 1st packet promotes & moves!) ----
+        rst_n = 0; repeat (5) @(negedge clk); rst_n = 1;
+        recv_host_cmd(cmd, par);
+        if (cmd !== 8'hFF) fail = 1;
+        dev_send_byte(8'hFA); // ACK only, no AA BAT!
+        recv_host_cmd(cmd, par);
+        if (cmd !== 8'hF2) begin $display("FAIL ps2_hid: fallback exp F2 got %h", cmd); fail = 1; end
+        dev_send_byte(8'hFA); // ACK only, no ID bytes!
+        recv_host_cmd(cmd, par);
+        if (cmd !== 8'hF4) begin $display("FAIL ps2_hid: fallback exp F4 got %h", cmd); fail = 1; end
+        dev_send_byte(8'hFA);
+        repeat (10) @(posedge clk);
+        if (kbd_active) begin $display("FAIL ps2_hid: wrongly guessed KEYBD on timeout!"); fail = 1; end
+        // Send first real mouse packet cleanly; must BOTH promote DEV_MOUSE & apply (+15, +5) movement!
+        send_mouse_pkt(8'b0000_1001, 8'd15, 8'd5);
+        if (!mouse_active || mouse_x !== 10'd335 || mouse_y !== 10'd235 || !btn_left) begin
+            $display("FAIL ps2_hid: passive promote m=%b x=%0d y=%0d bl=%b", mouse_active, mouse_x, mouse_y, btn_left);
+            fail = 1;
+        end
 
         if (!fail) $display("PASS ps2_hid");
         $finish;
